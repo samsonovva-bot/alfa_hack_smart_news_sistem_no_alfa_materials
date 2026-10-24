@@ -84,32 +84,20 @@ Backend-сервис (Go) для интеллектуальной системы
 
 ## Конфигурация
 
-Файл `configs/backend.yaml` (значения через переменные окружения):
+**Отдельный YAML конфиг не нужен** — все параметры читаются напрямую из переменных окружения (`.env` / `.env.example`). Это упрощает деплой: никаких файлов конфига, только env vars.
 
-```yaml
-server:
-  port: 8080
-  write_timeout: 120s   # для SSE
+Структура env vars (префиксы по группам):
 
-database:
-  dsn: "postgres://..."     # ${DB_PASSWORD}
+| Группа | Переменные |
+|--------|------------|
+| **Server** | `SERVER_PORT`, `SERVER_READ_TIMEOUT`, `SERVER_WRITE_TIMEOUT` |
+| **Database** | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE`, `DB_MAX_CONNS` |
+| **Model B (LLM)** | `MODEL_B_BASE_URL`, `MODEL_B_API_KEY`, `MODEL_B_MODEL`, `MODEL_B_TIMEOUT`, `MODEL_B_STREAM` |
+| **Auth** | `AUTH_USER_ID_HEADER` (по умолчанию `X-User-ID`) |
+| **Internal services** | `DAEMON_INTERNAL_KEY`, `MODEL_A_INTERNAL_KEY` |
+| **Redis** | `REDIS_ADDR` |
 
-model_b:
-  base_url: "https://..."   # API Model B
-  api_key: "${MODEL_B_API_KEY}"
-  model: "glm-5.3-flash"
-  stream: true
-
-auth:
-  user_id_header: "X-User-ID"  # имя заголовка с user_id от фронтенда
-
-internal:
-  daemon_key: "${DAEMON_INTERNAL_KEY}"
-  model_a_key: "${MODEL_A_INTERNAL_KEY}"
-
-redis:
-  addr: "redis:6379"
-```
+Модель (`MODEL_B_MODEL`) задаётся в env — **не хардкодим** в коде.
 
 ---
 
