@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"backend/internal/model_b"
 )
 
 // Repository provides access to company and group profiles
@@ -173,51 +174,50 @@ func (r *Repository) GetFullProfile(ctx context.Context, syntheticU string) (*Fu
 	return profile, nil
 }
 
-// ToModelBCompanyProfile converts internal Company to Model B DTO
-func (c *Company) ToModelBCompanyProfile() map[string]interface{} {
-	// Using map for flexible JSON serialization matching Model B expected format
-	return map[string]interface{}{
-		"synthetic_u":                    c.SyntheticU,
-		"org_type":                       c.OrgType,
-		"okfs_name":                      c.OKFSName,
-		"company_age_years_gradation":    c.CompanyAgeYearsGradation,
-		"eco_mark_label":                 c.EcoMarkLabel,
-		"mainokved_code":                 c.MainOKVEDCode,
-		"mainokved_name":                 c.MainOKVEDName,
-		"amount_workers_fns_gradation":   c.AmountWorkersFNSGradation,
-		"cl_type":                        c.CLType,
-		"cl_product_rko_mark":            c.CLProductRKOMark,
-		"cl_product_gar_mark":            c.CLProductGARMark,
-		"cl_product_loa_mark":            c.CLProductLOAMark,
-		"cl_product_lea_mark":            c.CLProductLEAMark,
-		"cl_product_dep_mark":            c.CLProductDEPMark,
-		"cl_product_zpp_mark":            c.CLProductZPPMark,
-		"fts_country_name":               c.FTSCountryName,
-		"factoring_mark":                 c.FactoringMark,
-		"revenue_company":                c.RevenueCompany,
-		"group_id":                       c.GroupID,
-		"city":                           c.City,
-		"region":                         c.Region,
-		"business_size_fns":              c.BusinessSizeFNS,
-		"additional_sectors":             c.AdditionalSectors,
+// ToModelBCompanyProfile converts internal Company to Model B CompanyProfile struct
+func (c *Company) ToModelBCompanyProfile() *model_b.CompanyProfile {
+	return &model_b.CompanyProfile{
+		SyntheticU:                c.SyntheticU,
+		OrgType:                   c.OrgType,
+		OKFSName:                  c.OKFSName,
+		CompanyAgeYearsGradation:  c.CompanyAgeYearsGradation,
+		EcoMarkLabel:              c.EcoMarkLabel,
+		MainOKVEDCode:             c.MainOKVEDCode,
+		MainOKVEDName:             c.MainOKVEDName,
+		AmountWorkersFNSGradation: c.AmountWorkersFNSGradation,
+		CLType:                    c.CLType,
+		CLProductRKOMark:          &c.CLProductRKOMark,
+		CLProductGARMark:          &c.CLProductGARMark,
+		CLProductLOAMark:          &c.CLProductLOAMark,
+		CLProductLEAMark:          &c.CLProductLEAMark,
+		CLProductDEPMark:          &c.CLProductDEPMark,
+		CLProductZPPMark:          &c.CLProductZPPMark,
+		FTSCountryName:            c.FTSCountryName,
+		FactoringMark:             &c.FactoringMark,
+		RevenueCompany:            &c.RevenueCompany,
+		GroupID:                   c.GroupID,
+		City:                      c.City,
+		Region:                    c.Region,
+		BusinessSizeFNS:           c.BusinessSizeFNS,
+		AdditionalSectors:         c.AdditionalSectors,
 	}
 }
 
-// ToModelBGroupProfile converts internal Group to Model B DTO
-func (g *Group) ToModelBGroupProfile() map[string]interface{} {
-	return map[string]interface{}{
-		"group_id":              g.GroupID,
-		"target_company_ids":    g.TargetCompanyIDs,
-		"revenue_sum":           g.RevenueSum,
-		"business_size_bank":    g.BusinessSizeBank,
-		"own_sectors":           g.OwnSectors,
-		"mainokved_codes":       g.MainOKVEDCodes,
-		"regions":               g.Regions,
-		"cities":                g.Cities,
-		"fts_countries":         g.FTSCountries,
-		"ownership_forms":       g.OwnershipForms,
-		"development_stages":    g.DevelopmentStages,
-		"mainokved_names":       g.MainOKVEDNames,
-		"additional_sectors":    g.AdditionalSectors,
+// ToModelBGroupProfile converts internal Group to Model B GroupProfile struct
+func (g *Group) ToModelBGroupProfile() *model_b.GroupProfile {
+	return &model_b.GroupProfile{
+		GroupID:             g.GroupID,
+		TargetCompanyIDs:    g.TargetCompanyIDs,
+		RevenueSum:          &g.RevenueSum,
+		BusinessSizeBank:    g.BusinessSizeBank,
+		OwnSectors:          g.OwnSectors,
+		MainOKVEDCodes:      g.MainOKVEDCodes,
+		Regions:             g.Regions,
+		Cities:              g.Cities,
+		FTSCountries:        g.FTSCountries,
+		OwnershipForms:      g.OwnershipForms,
+		DevelopmentStages:   g.DevelopmentStages,
+		MainOKVEDNames:      g.MainOKVEDNames,
+		AdditionalSectors:   g.AdditionalSectors,
 	}
 }
