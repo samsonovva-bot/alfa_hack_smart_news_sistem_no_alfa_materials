@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"backend/internal/config"
 )
 
 // Client is an HTTP client for Model B API
@@ -18,15 +20,8 @@ type Client struct {
 	model      string
 }
 
-// ModelBConfig holds configuration for Model B client
-type ModelBConfig struct {
-	BaseURL string
-	APIKey  string
-	Model   string
-}
-
 // NewClient creates a new Model B client
-func NewClient(cfg ModelBConfig) *Client {
+func NewClient(cfg config.ModelBConfig) *Client {
 	return &Client{
 		httpClient: &http.Client{
 			Timeout: 120 * time.Second, // Model B may take longer for reasoning

@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"backend/internal/config"
 )
 
 // Client is an HTTP client for Model A service
@@ -17,14 +19,8 @@ type Client struct {
 	model      string
 }
 
-// ModelAConfig holds configuration for Model A client
-type ModelAConfig struct {
-	URL   string
-	Model string
-}
-
 // NewClient creates a new Model A client
-func NewClient(cfg ModelAConfig) *Client {
+func NewClient(cfg config.ModelAConfig) *Client {
 	return &Client{
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second, // Model A may take time for processing
