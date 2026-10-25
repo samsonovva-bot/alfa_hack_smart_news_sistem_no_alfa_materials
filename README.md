@@ -72,48 +72,61 @@ backend/
 
 ## Быстрый старт (локально)
 
-### 1. Подготовка `.env`
+### 1. Клонирование и чек-аут ветки
+
+```bash
+# Клонируйте репозиторий
+git clone <repo-url>
+cd <repo-name>
+
+# Переключитесь на ветку разработки (backend)
+git checkout backend
+
+# Проверьте статус
+git status
+```
+
+### 2. Подготовка `.env`
 
 ```bash
 cd backend
 cp .env.example .env
-# Отредактируйте .env:
+# Отредактируйте .env (см. раздел "Конфигурация" ниже):
 #   - MODEL_A_URL (URL сервиса Model A)
-#   - MODEL_B_API_KEY (ключ от changellenge.up.railway.app)
+#   - MODEL_B_API_KEY (ключ от changellenge.up.railway.app) — ОБЯЗАТЕЛЬНО
 #   - MODEL_B_MODEL (выберите из списка в .env.example)
 ```
 
-### 2. Запуск через Docker Compose (рекомендуется)
+### 3. Запуск через Docker Compose (рекомендуется)
 
 ```bash
 docker compose up --build -d
 # Поднимется:
 #   - postgres:5432 (users_db, news_db)
-#   - backend:8080  (Go server + Python daemon)
+#   - backend:8080  (Go server + Python daemon под supervisor)
 ```
 
-### 3. Загрузка тестовых данных (CSV → users_db)
+### 4. Загрузка тестовых данных (CSV → users_db)
 
-CSV лежат в репозитории (или скачайте актуальный снапшот):
+CSV лежат в репозитории:
 ```
-../data/2026-10-24_13-09-26_907003/
+../data/
   target_companies.csv
   target_groups.csv
 ```
 
 ```bash
-# Вариант А: через скрипт (нужен Python + pandas)
+# Через скрипт (нужен Python + pandas внутри контейнера)
 docker compose exec backend python scripts/load_csv.py \
-  --companies ../Библиотека\ исследований/Выгрузки\ датафреймов/2026-10-24_13-09-26_907003/target_companies.csv \
-  --groups ../Библиотека\ исследований/Выгрузки\ датафреймов/2026-10-24_13-09-26_907003/target_groups.csv
-
-# Вариант Б: если скрипт не готов — вручную через psql (см. scripts/load_csv.py)
+  --companies ../../Библиотека\ исследований/Выгрузки\ датафреймов/target_companies.csv \
+  --groups ../../Библиотека\ исследований/Выгрузки\ датафреймов/target_groups.csv \
+  --dsn "postgres://postgres:postgres@postgres:5432/users_db"
 ```
 
-### 4. Проверка
+### 5. Проверка
 
 ```bash
-# Health check (добавить в handler при необходимости)
+# Health check
 curl http://localhost:8080/health
 
 # Тестовый пуш (нужен существующий user_id из companies)
@@ -132,7 +145,7 @@ curl -X POST http://localhost:8080/api/chat \
 | Переменная | Обязательна | Описание |
 |------------|-------------|----------|
 | `PORT` | да | Порт HTTP сервера (default: 8080) |
-| `POSTGRES_HOST` | да | Хост БД (в compose: `postgres`) |
+| `POSTGRES_HOST` | да | Хост БД (в compose: `postgres`, локально: `localhost`) |
 | `POSTGRES_PORT` | да | Порт PG (default: 5432) |
 | `POSTGRES_USER` | да | Пользователь PG |
 | `POSTGRES_PASSWORD` | да | Пароль PG |
@@ -145,6 +158,7 @@ curl -X POST http://localhost:8080/api/chat \
 | `MODEL_B_MODEL` | да | Имя модели (точное совпадение со списком ниже) |
 | `DAEMON_POLL_INTERVAL` | нет | Базовый интервал опроса источников, сек (default: 300) |
 | `DAEMON_SOURCES_CONFIG` | да | Путь к `sources.yaml` внутри контейнера |
+| `CSV_DATA_PATH` | нет | Путь к папке с CSV (default: `../../Библиотека исследований/Выгрузки датафреймов`) |
 
 ### Доступные модели Model B (копировать точно)
 
@@ -155,6 +169,26 @@ qwen/qwen3.6-35b-a3b
 deepseek/deepseek-v4.1-flash
 qwen/qwen3-vl-30b-a3b-instruct
 moonshotai/kimi-k2.6
+```
+
+### Пример `.env` для docker-compose
+
+```env
+PORT=8080
+POSTGRES_HOST=postgres
+POSTGRES_PORT=5432
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=postgres
+USERS_DB=users_db
+NEWS_DB=news_db
+MODEL_A_URL=http://host.docker.internal:8081/v1/process
+MODEL_A_MODEL=gemma-4-26b-a4b-it
+MODEL_B_BASE_URL=https://changellenge.up.railway.app/v1
+MODEL_B_API_KEY=ваш_реальный_ключ
+MODEL_B_MODEL=google/gemma-4-26b-a4b-it
+DAEMON_POLL_INTERVAL=300
+DAEMON_SOURCES_CONFIG=./daemon/sources.yaml
+CSV_DATA_PATH=../../Библиотека\ исследований/Выгрузки\ датафреймов
 ```
 
 ---
@@ -377,8 +411,128 @@ go mod verify
 
 ```bash
 cd daemon
-pip install -r requirements.txt  # создайте на базе docling, beautifulsoup4, feedparser, httpx, pyyaml, apscheduler
+pip install -r requirements.txt  # docling, beautifulsoup4, feedparser, httpx, pyyaml, apscheduler, tenacity, lxml
 ```
+
+### Code Style & Linting
+
+**Go:**
+```bash
+# Форматирование
+gofmt -w .
+
+# Линтинг (golangci-lint)
+golangci-lint run
+
+# Vet
+go vet ./...
+```
+
+**Python:**
+```bash
+# Форматирование
+black daemon/
+isort daemon/
+
+# Линтинг
+ruff check daemon/
+mypy daemon/  # если есть типы
+```
+
+### Pre-commit hooks (рекомендуется)
+
+Создайте `.pre-commit-config.yaml` в корне:
+```yaml
+repos:
+  - repo: https://github.com/golangci/golangci-lint
+    rev: v1.57.0
+    hooks:
+      - id: golangci-lint
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.3.0
+    hooks:
+      - id: ruff
+        args: [--fix]
+  - repo: https://github.com/psf/black
+    rev: 24.1.0
+    hooks:
+      - id: black
+```
+
+Установка:
+```bash
+pip install pre-commit
+pre-commit install
+```
+
+---
+
+## Тестирование
+
+> ⚠️ **На данный момент юнит-тесты не реализованы.** Это приоритетная задача.
+
+### План тестов
+
+**Go (internal/...):**
+```bash
+# Запуск всех тестов
+go test ./...
+
+# С покрытием
+go test -cover ./...
+
+# Конкретный пакет
+go test -v ./internal/prompt/...
+go test -v ./internal/handler/...
+```
+
+**Python (daemon/...):**
+```bash
+cd daemon
+pytest -v
+pytest --cov=daemon
+```
+
+### Что нужно покрыть тестами
+
+| Компонент | Что тестировать |
+|-----------|-----------------|
+| `internal/prompt` | BuildPushPrompt, BuildChatPrompt — корректность JSON, экранирование |
+| `internal/user_profile` | GetCompany, GetGroup, конвертеры в Model B DTO |
+| `internal/news_digest` | Create, GetLatest, фильтры по industry/region/country |
+| `internal/model_a` | ProcessNews — маппинг request/response, ошибки |
+| `internal/model_b` | Push/Chat — Bearer auth, JSON структура, retry logic |
+| `daemon/fetcher` | RSS/HTML/API парсинг (моки) |
+| `daemon/parser` | Docling PDF, HTML cleaning |
+| `daemon/client` | Retry/backoff при ошибках бэка |
+
+---
+
+## Расширение / Добавление фич
+
+### Добавление нового эндпоинта
+
+1. Создайте хендлер в `internal/handler/`
+2. Добавьте маршрут в `internal/handler/router.go`
+3. При необходимости — DTO в `internal/model_a/` или `model_b/`
+4. Обновите `architecture.md` и этот README
+
+### Добавление нового типа источника в демоне
+
+1. Создайте fetcher в `daemon/fetcher/`
+2. Зарегистрируйте в `daemon/main.py` (factory pattern)
+3. Добавьте конфиг в `sources.yaml`
+4. Протестируйте селекторы на живом сайте
+
+### Изменение схемы БД
+
+1. Создайте новую миграцию:
+   ```bash
+   migrate create -ext sql -dir migrations -seq add_new_table
+   ```
+2. Напишите `up.sql` / `down.sql`
+3. Проверьте: `migrate up` / `migrate down`
+4. Обновите репозитории в `internal/.../repository.go`
 
 ---
 
@@ -404,6 +558,88 @@ docker build -t alpha-hack-backend .
 
 Остальные — через config maps / env файлы.
 
+### Пример GitHub Actions (`.github/workflows/ci.yml`)
+
+```yaml
+name: CI
+
+on:
+  push:
+    branches: [backend, main]
+  pull_request:
+    branches: [backend, main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Go deps
+        run: cd backend && go mod download
+
+      - name: Install Python deps
+        run: cd backend/daemon && pip install -r requirements.txt
+
+      - name: Run migrations
+        run: |
+          cd backend
+          migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/users_db?sslmode=disable" up
+          migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/news_db?sslmode=disable" up
+
+      - name: Go tests
+        run: cd backend && go test ./...
+
+      - name: Python tests
+        run: cd backend/daemon && pytest -v
+
+      - name: Go lint
+        run: cd backend && golangci-lint run
+
+      - name: Python lint
+        run: cd backend/daemon && ruff check .
+```
+
+---
+
+## Стратегия веток
+
+```
+main                    # продакшн-ready, защищена
+  └── backend           # текущая разработка бэкенда (ваша ветка)
+        ├── feature/*   # новые фичи (например, feature/add-cache)
+        ├── fix/*       # багфиксы (fix/model-b-timeout)
+        └── chore/*     # рефакторинг, конфиг (chore/update-deps)
+```
+
+**Правила:**
+- В `main` — только через PR с ревью
+- `backend` — основная ветка разработки, можно пушить напрямую (маленькая команда)
+- Фичи — в отдельные ветки от `backend`, PR в `backend`
+- Коммиты: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:` (Conventional Commits)
+
 ---
 
 ## Мониторинг и логи
@@ -418,11 +654,14 @@ docker build -t alpha-hack-backend .
 
 | Проблема | Решение |
 |----------|---------|
-| `connection refused` к PG | Проверьте `POSTGRES_HOST`, healthcheck postgres, `depends_on` |
+| `connection refused` к PG | Проверьте `POSTGRES_HOST`, healthcheck postgres, `depends_on` в compose |
 | Model A timeout | Увеличьте timeout в `model_a` клиенте, проверьте доступность URL |
 | Model B 401 | Проверьте `MODEL_B_API_KEY`, срок действия токена |
 | Демон не шлёт новости | Логи демона: `docker compose logs backend \| grep daemon`, проверьте `sources.yaml` |
 | CSV не загружается | Проверьте разделитель `;`, кодировку `utf-8-sig`, валидность JSON в полях |
+| `go: module not found` | `go mod tidy` в `backend/` |
+| `ModuleNotFoundError: docling` | `pip install -r requirements.txt` в `daemon/` |
+| Порт 8080 занят | `PORT=8081` в `.env` или освободите порт |
 
 ---
 
@@ -445,6 +684,12 @@ docker compose down -v
 
 # Миграции вручную
 docker compose exec backend migrate -path migrations -database "postgres://postgres:postgres@postgres:5432/users_db?sslmode=disable" up
+
+# Проверка конфига демоном
+docker compose exec backend python -c "import yaml; print(yaml.safe_load(open('daemon/sources.yaml')))"
+
+# Запуск только демона (для отладки)
+docker compose exec backend python daemon/main.py
 ```
 
 ---
@@ -454,7 +699,8 @@ docker compose exec backend migrate -path migrations -database "postgres://postg
 - [Архитектура](architecture.md) — полное описание схемы, форматов, БД
 - [Задача (Alpha Hack)](../task/Альфа%20Хак_Новостная%20аналитика.md)
 - [Концепция](../task/concept.md)
-- Данные: `../data/2026-10-24_13-09-26_907003/`
+- Данные: `../data/`
+- Prompt для генерации sources.yaml: `prompt.md`
 
 ---
 
