@@ -1,0 +1,40 @@
+# Конфигурация новостных источников для демона
+# Каждый источник опрашивается независимо по своему расписанию.
+# Демон извлекает текст новости и шлёт на бэк: POST /api/news
+# {raw_text, source_url, source_name}
+# Поля:
+#   name        - уникальное имя источника (попадает в поле source_name)
+#   type        - rss | html | api
+#   url         - URL для опроса (RSS feed, страница, API endpoint)
+#   schedule    - cron-выражение (UTC), как часто опрашивать
+#   headers     - опционально, HTTP заголовки (для api)
+#   selector    - CSS-селектор для извлечения текста статьи (для html)
+#   list_selector - селектор списка статей на странице (для html)
+#   link_selector - селектор ссылки на полную статью (для html)
+#   date_selector - селектор даты публикации (для html)
+#   title_selector - селектор заголовка (для html)
+#   pdf         - true если источник отдаёт PDF (будет обработан docling)
+
+sources:
+  - name: "Example RSS"
+    type: "rss"
+    url: "https://example.com/rss.xml"
+    schedule: "*/10 * * * *"
+
+  - name: "Example HTML"
+    type: "html"
+    url: "https://example.com/news"
+    schedule: "0 * * * *"
+    list_selector: ".news-list .item"
+    link_selector: "a.title@href"
+    title_selector: "a.title"
+    date_selector: ".date"
+    selector: "article .content"
+
+  - name: "Example API"
+    type: "api"
+    url: "https://api.example.com/v1/news"
+    schedule: "*/5 * * * *"
+    headers:
+      Authorization: "Bearer ${API_TOKEN}"
+    # Ожидается JSON массив объектов с полями: title, url, content, published_at
