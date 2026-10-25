@@ -1,252 +1,463 @@
-# Новостная аналитика для Альфа-Бизнеса — Backend
+# Backend — Новостная аналитика (Alpha Hack)
 
-Backend-сервис (Go) для интеллектуальной системы персонализированных бизнес-инсайтов. Превращает поток внешних новостей и аналитических материалов Альфа-Банка в объяснения влияния событий на конкретную компанию клиента.
+Микросервис для персонализированной новостной аналитики крупного бизнеса.
+Принимает сырые новости от демона, обогащает их через Model A, сохраняет в БД,
+а при заходе пользователя формирует персонализированный инсайт через Model B.
 
-## Архитектура в контексте системы
+---
+
+## Архитектура (кратко)
 
 ```
-┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-│   Daemon    │────▶│  Model A    │────▶│  Backend    │────▶│  Model B    │────▶│  Frontend   │
-│ (long-poll) │     │  (relevance)│     │  (Go, тут)  │     │  (insight)  │     │ (Альфа-Биз) │
-└─────────────┘     └─────────────┘     └──────┬──────┘     └─────────────┘     └─────────────┘
-                                               │
-                                    ┌──────────┴──────────┐
-                                    ▼                     ▼
-                              ┌──────────┐          ┌──────────┐
-                              │PostgreSQL│          │  Redis   │
-                              │(данные)  │          │(кэш юзера)│
-                              └──────────┘          └──────────┘
+┌─────────────┐   POST /api/news   ┌─────────────┐   HTTP/JSON   ┌─────────────┐
+│ News Daemon │ ─────────────────▶ │  Backend    │ ────────────▶ │  Model A    │
+│  (Python)   │  {raw_text, ...}   │   (Go)      │               │  (external) │
+└─────────────┘                    │   :8080     │               └─────────────┘
+                                   └──────┬──────┘
+                                          │
+                    ┌─────────────────────┼─────────────────────┐
+                    ▼                     ▼                     ▼
+           ┌─────────────────┐   ┌─────────────────┐   ┌─────────────────┐
+           │  PostgreSQL     │   │  Model B        │   │  Frontend       │
+           │  (separate      │   │  (external API) │   │  (Alfa-Business)│
+           │   container)    │   │                 │   │                 │
+           │ users_db        │   │ changellenge.up │   │ GET /api/push   │
+           │ news_db         │   │ .railway.app/v1 │   │ POST /api/chat  │
+           └─────────────────┘   └─────────────────┘   └─────────────────┘
 ```
 
-**Наша зона ответственности** — только **Backend** (показан жирным). Остальные компоненты разрабатываются параллельно другими участниками.
+- **Backend** — Go HTTP сервер (порт 8080), 3 эндпоинта
+- **News Daemon** — Python процесс в том же контейнере, опрашивает источники, шлёт на `/api/news`
+- **PostgreSQL** — отдельный контейнер, две БД: `users_db`, `news_db`
+- **Model A** — внешний сервис (другая команда), HTTP JSON API
+- **Model B** — внешний API (`https://changellenge.up.railway.app/v1`), Bearer token auth
 
 ---
 
-## Что делает Backend
-
-### 1. Приём новостей от Model A
-- Эндпоинт: `POST /api/v1/daemon/news`
-- Сохраняет структурированную новость в PostgreSQL
-- Данные: заголовок, markdown-контент, JSON-сущности (отрасли, регионы, компании), релевантность
-
-### 2. Подбор новостей для пользователя
-- Эндпоинт: `GET /api/v1/frontend/insights?limit=20`
-- По заголовку `X-User-ID` получает `user_id` → находит `synthetic_u` (ID компании) и `group_id`
-- Ищет новости по совпадению: основной ОКВЭД, дополнительные сектора, регионы, страны, группа
-- Возвращает список с превью инсайтов (или статусом "генерируется")
-
-### 3. Генерация детального инсайта (стриминг)
-- Эндпоинт: `GET /api/v1/frontend/insights/stream?news_id=X` (SSE)
-- Собирает контекст: профиль компании + профиль группы + новость
-- Формирует промпт = универсальный промпт (от ML-команды) + контекст
-- Вызывает Model B (внешний LLM API) в стриминговом режиме
-- Пробрасывает токены SSE во Frontend
-- По завершении парсит структурированный ответ → сохраняет в `news_analysis`
-
-### 4. Тестирование
-- Эндпоинт: `POST /api/v1/test/trigger {user_id?}`
-- Ручной запуск генерации для случайного или конкретного пользователя
-
----
-
-## Структура базы данных (PostgreSQL)
-
-| Таблица | Источник | Назначение |
-|---------|----------|------------|
-| `companies` | `target_companies.csv` (6 861) | Профиль юрлица: ОКВЭД, выручка, продукты банка, доп. сектора из платежей |
-| `groups` | `target_groups.csv` (4 805) | Групповой профиль: объединённые отрасли, регионы, страны, выручка группы |
-| `app_users` | `fis_face.csv` + маппинг | Связь `user_id` (из Альфа-Бизнеса) → `synthetic_u` / `group_id` |
-| `news` | Model A | Сырые новости: title, markdown, JSON-сущности, релевантность |
-| `news_analysis` | Model B | Готовые инсайты: уровень (company/group), основания совпадения, markdown-ответ |
-
-> **Важно**: Справочники `countries.csv`, `regions.csv`, `industries.csv` (из `../Библиотека исследований/Выгрузки для источников/`) — **НЕ загружаются в БД бэкенда**. Они нужны только Daemon'у для разового подбора источников новостей.
-
-**Ключевые поля для матчинга новостей**:
-- `companies.main_okved_code` + `companies.additional_sectors[]`
-- `groups.own_sectors[]` + `groups.additional_sectors[]`
-- `companies.region` / `groups.regions[]`
-- `companies.fts_country` / `groups.fts_countries[]`
-- `companies.group_id` → `groups.group_id`
-
----
-
-## HTTP API (порт 8080)
-
-| Метод | Путь | Auth | Описание |
-|-------|------|------|----------|
-| POST | `/api/v1/daemon/news` | `X-Internal-Key` | Входящая новость от Model A |
-| GET | `/api/v1/frontend/insights` | `X-User-ID` (user_id) | Список инсайтов для юзера |
-| GET | `/api/v1/frontend/insights/stream` | `X-User-ID` (user_id) | SSE стриминг детального ответа |
-| POST | `/api/v1/test/trigger` | `X-Internal-Key` | Ручной тест генерации |
-| GET | `/health` | — | Health check |
-
----
-
-## Конфигурация
-
-**Отдельный YAML конфиг не нужен** — все параметры читаются напрямую из переменных окружения (`.env` / `.env.example`). Это упрощает деплой: никаких файлов конфига, только env vars.
-
-Структура env vars (префиксы по группам):
-
-| Группа | Переменные |
-|--------|------------|
-| **Server** | `SERVER_PORT`, `SERVER_READ_TIMEOUT`, `SERVER_WRITE_TIMEOUT` |
-| **Database** | `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSLMODE`, `DB_MAX_CONNS` |
-| **Model B (LLM)** | `MODEL_B_BASE_URL`, `MODEL_B_API_KEY`, `MODEL_B_MODEL`, `MODEL_B_TIMEOUT`, `MODEL_B_STREAM` |
-| **Auth** | `AUTH_USER_ID_HEADER` (по умолчанию `X-User-ID`) |
-| **Internal services** | `DAEMON_INTERNAL_KEY`, `MODEL_A_INTERNAL_KEY` |
-| **Redis** | `REDIS_ADDR` |
-
-Модель (`MODEL_B_MODEL`) задаётся в env — **не хардкодим** в коде.
-
----
-
-## Структура проекта `\backend`
+## Структура проекта
 
 ```
 backend/
-├── cmd/server/           # Точка входа
-│   └── main.go
-├── internal/
-│   ├── config/           # Загрузка backend.yaml (cleanenv)
-│   ├── db/               # pgx пул, миграции (golang-migrate), сидер CSV
-│   ├── model/            # DTO: Company, Group, News, Analysis, UserContext
-│   ├── repo/             # Репозитории: Companies, Groups, News, Analysis, Users
-│   ├── service/
-│   │   ├── profile.go    # Профили компаний/групп, реверс-индексы (сектор→ID)
-│   │   ├── news.go       # SaveNewsFromModelA, FindNewsForUser
-│   │   ├── analysis.go   # BuildPrompt, CallModelB, ParseResponse, SaveAnalysis
-│   │   └── test.go       # TriggerTestAnalysis
-│   ├── handler/
-│   │   ├── daemon.go     # POST /daemon/news
-│   │   ├── frontend.go   # GET /insights, GET /insights/stream
-│   │   └── test.go       # POST /test/trigger
-│   ├── client/
-│   │   └── modelb.go     # HTTP клиент Model B (retry, SSE parser)
-│   └── middleware/
-│       ├── auth.go       # X-User-ID → user_id → synthetic_u/group_id
-│       ├── internal.go   # X-Internal-Key для Daemon/Model A
-│       ├── logging.go
-│       └── recovery.go
-├── configs/
-│   └── backend.yaml
-├── migrations/           # SQL миграции (001_init.sql, 002_seed.sql)
 ├── go.mod / go.sum
-├── Dockerfile
-├── docker-compose.yml    # postgres + redis + backend + model-a-stub
-└── Makefile              # run, migrate, test, build, lint
+├── .env.example           # шаблон конфигурации (в git)
+├── .env                   # локальные секреты (НЕ в git!)
+├── Dockerfile             # multi-stage: Go + Python (docling)
+├── docker-compose.yml     # локальный запуск: backend + postgres
+├── architecture.md        # полное описание архитектуры
+├── cmd/backend/main.go    # entry point
+├── internal/
+│   ├── config/            # загрузка .env (viper)
+│   ├── db/                # пулы PG, миграции (pgx/sqlx)
+│   ├── model_a/           # клиент Model A
+│   ├── model_b/           # клиент Model B
+│   ├── user_profile/      # репозиторий companies/groups
+│   ├── news_digest/       # репозиторий digests
+│   ├── prompt/            # сборка промпта для Model B
+│   └── handler/           # HTTP хендлеры (Chi)
+├── daemon/
+│   ├── sources.yaml       # конфиг источников (stub)
+│   ├── main.py            # entry point демона
+│   ├── fetcher/           # RSS/HTML/API fetch
+│   ├── parser/            # docling + BeautifulSoup
+│   └── client/            # HTTP клиент к бэку
+├── migrations/            # SQL миграции (golang-migrate)
+│   ├── 0001_init_users_db.up/down.sql
+│   └── 0002_init_news_db.up/down.sql
+└── scripts/
+    ├── load_csv.py        # загрузка CSV в users_db
+    └── init-databases.sh  # создание БД при старте postgres
 ```
 
 ---
 
-## Локальный запуск
+## Быстрый старт (локально)
+
+### 1. Подготовка `.env`
 
 ```bash
 cd backend
-cp .env.example .env      # заполнить секреты
-make up                   # docker-compose up -d (postgres, redis, backend)
-make migrate              # применить миграции + загрузить CSV
-make run                  # запуск сервера (или make up уже запустил)
+cp .env.example .env
+# Отредактируйте .env:
+#   - MODEL_A_URL (URL сервиса Model A)
+#   - MODEL_B_API_KEY (ключ от changellenge.up.railway.app)
+#   - MODEL_B_MODEL (выберите из списка в .env.example)
 ```
 
-Эндпоинты доступны на `http://localhost:8080`.
-
----
-
-## Конфигурация (`.env` / `.env.example`)
-
-Все настраиваемые параметры вынесены в переменные окружения — **код не менять** для смены конфига.
-
-Файл `.env.example` (коммитится в репозиторий):
+### 2. Запуск через Docker Compose (рекомендуется)
 
 ```bash
-# === Server ===
-SERVER_PORT=8080
-SERVER_READ_TIMEOUT=15s
-SERVER_WRITE_TIMEOUT=120s
-
-# === Database ===
-DB_HOST=localhost
-DB_PORT=5432
-DB_USER=postgres
-DB_PASSWORD=            # заполнить локально
-DB_NAME=alfa_news
-DB_SSLMODE=disable
-DB_MAX_CONNS=20
-
-# === Model B (LLM) ===
-MODEL_B_BASE_URL=https://llm-proxy.internal/v1
-MODEL_B_API_KEY=        # ОБЯЗАТЕЛЬНО заполнить! В репозиторий НЕ коммитить
-MODEL_B_MODEL=glm-5.3-flash
-MODEL_B_TIMEOUT=120s
-MODEL_B_STREAM=true
-
-# === Auth ===
-AUTH_USER_ID_HEADER=X-User-ID
-
-# === Internal services (Daemon, Model A) ===
-DAEMON_INTERNAL_KEY=    # заполнить локально
-MODEL_A_INTERNAL_KEY=   # заполнить локально
-
-# === Redis ===
-REDIS_ADDR=redis:6379
+docker compose up --build -d
+# Поднимется:
+#   - postgres:5432 (users_db, news_db)
+#   - backend:8080  (Go server + Python daemon)
 ```
 
-> ⚠️ **Никогда не коммитьте реальные секреты** (`DB_PASSWORD`, `MODEL_B_API_KEY`, `DAEMON_INTERNAL_KEY`, `MODEL_A_INTERNAL_KEY`). Используйте `.env` (в `.gitignore`) или секреты CI/CD / K8s.
+### 3. Загрузка тестовых данных (CSV → users_db)
 
-### Локальный запуск
+CSV лежат в репозитории (или скачайте актуальный снапшот):
+```
+../data/2026-10-24_13-09-26_907003/
+  target_companies.csv
+  target_groups.csv
+```
 
 ```bash
-cd backend
-cp .env.example .env      # скопировать и заполнить свои значения
-# отредактировать .env: минимум DB_PASSWORD, MODEL_B_API_KEY
-make up                   # docker-compose up -d (postgres, redis, backend)
-make migrate              # применить миграции + загрузить CSV
+# Вариант А: через скрипт (нужен Python + pandas)
+docker compose exec backend python scripts/load_csv.py \
+  --companies ../Библиотека\ исследований/Выгрузки\ датафреймов/2026-10-24_13-09-26_907003/target_companies.csv \
+  --groups ../Библиотека\ исследований/Выгрузки\ датафреймов/2026-10-24_13-09-26_907003/target_groups.csv
+
+# Вариант Б: если скрипт не готов — вручную через psql (см. scripts/load_csv.py)
 ```
 
-Эндпоинты доступны на `http://localhost:8080`.
+### 4. Проверка
+
+```bash
+# Health check (добавить в handler при необходимости)
+curl http://localhost:8080/health
+
+# Тестовый пуш (нужен существующий user_id из companies)
+curl "http://localhost:8080/api/push?user_id=U_12345"
+
+# Тестовый чат
+curl -X POST http://localhost:8080/api/chat \
+  -H "Content-Type: application/json" \
+  -d '{"user_id": "U_12345", "query": "Как ключевая ставка влияет на мой бизнес?"}'
+```
 
 ---
 
-## Деплой
+## Конфигурация (`.env`)
 
-- **CI**: GitHub Actions → build → test → migrate → docker push
-- **K8s**: Deployment + Service (порт 8080) + Ingress (`/api/*`)
-- **Secrets**: через External Secrets / Vault / CI variables (`MODEL_B_API_KEY`, `DAEMON_INTERNAL_KEY`, `DB_PASSWORD`, `MODEL_A_INTERNAL_KEY`)
-- **Конфиг**: все параметры через env vars — никаких изменений кода для новых сред
-- **Миграции**: запускаются автоматически при старте пода (initContainer или prestart hook)
+| Переменная | Обязательна | Описание |
+|------------|-------------|----------|
+| `PORT` | да | Порт HTTP сервера (default: 8080) |
+| `POSTGRES_HOST` | да | Хост БД (в compose: `postgres`) |
+| `POSTGRES_PORT` | да | Порт PG (default: 5432) |
+| `POSTGRES_USER` | да | Пользователь PG |
+| `POSTGRES_PASSWORD` | да | Пароль PG |
+| `USERS_DB` | да | Имя БД профилей (default: `users_db`) |
+| `NEWS_DB` | да | Имя БД новостей (default: `news_db`) |
+| `MODEL_A_URL` | да | Full URL эндпоинта Model A (напр. `http://host.docker.internal:8081/v1/process`) |
+| `MODEL_A_MODEL` | нет | Имя модели для Model A (для логирования) |
+| `MODEL_B_BASE_URL` | да | Базовый URL Model B (фиксирован: `https://changellenge.up.railway.app/v1`) |
+| `MODEL_B_API_KEY` | да | **Секрет!** Bearer токен для Model B |
+| `MODEL_B_MODEL` | да | Имя модели (точное совпадение со списком ниже) |
+| `DAEMON_POLL_INTERVAL` | нет | Базовый интервал опроса источников, сек (default: 300) |
+| `DAEMON_SOURCES_CONFIG` | да | Путь к `sources.yaml` внутри контейнера |
 
----
+### Доступные модели Model B (копировать точно)
 
-## Контракты с другими командами
-
-| Интерфейс | Формат | Статус |
-|-----------|--------|--------|
-| **Model A → Backend** | JSON (см. пример в architecture.md) | Заглушка, ждём точную схему |
-| **Backend → Model B** | OpenAI-compatible `/v1/chat/completions` | Ждём API ключ и спеку |
-| **Frontend → Backend** | `X-User-ID` header, JSON ответы | Готово к интеграции |
-| **Daemon → Model A** | HTTP POST, не наша зона | — |
-
----
-
-## Данные для загрузки (CSV)
-
-Лежат в `../data/`:
-- `target_companies.csv` — 6 861 компания
-- `target_groups.csv` — 4 805 групп
-- `fis_face.csv` — 672 тестовые связи user↔company
-
-> **Важно**: Справочники `countries.csv`, `regions.csv`, `industries.csv` (из `../Библиотека исследований/Выгрузки для источников/`) — **НЕ загружаются в БД бэкенда**. Они нужны только Daemon'у для разового подбора источников новостей.
-
-**Формат**: разделитель `;`, кодировка `UTF-8 BOM`, JSON-массивы внутри ячеек (`ADDITIONAL_SECTORS`, `OWN_SECTORS`, `REGIONS` и др.).
-
-Сидер загружает их при первой миграции (`002_seed.sql` → `internal/db/seed.go`).
+```
+google/gemma-4-26b-a4b-it
+z-ai/glm-5.3-flash
+qwen/qwen3.6-35b-a3b
+deepseek/deepseek-v4.1-flash
+qwen/qwen3-vl-30b-a3b-instruct
+moonshotai/kimi-k2.6
+```
 
 ---
 
-## Документация
+## Конфигурация демона (`daemon/sources.yaml`)
 
-- `task/Альфа Хак_Новостная аналитика.md` — исходное ТЗ хакатона
-- `Библиотека исследований/Пояснительная_записка_для_ML_и_backend.md` — детальное описание схемы данных
-- `Библиотека исследований/Выгрузки для источников/ТЗ_подбор_новостных_источников.md` — ТЗ по подбору источников для Daemon
+Файл **не в git** (или stub). Заполняется командой источников.
 
+```yaml
+sources:
+  - name: "RBC"                    # попадёт в поле source_name
+    type: "rss"                    # rss | html | api
+    url: "https://rbc.ru/rss/..."  # URL для опроса
+    schedule: "*/10 * * * *"       # cron (UTC)
+
+  - name: "Kommersant"
+    type: "html"
+    url: "https://www.kommersant.ru/section/economics"
+    schedule: "0 * * * *"
+    list_selector: ".article-list .item"
+    link_selector: "a@href"
+    title_selector: "a.title"
+    date_selector: ".date"
+    selector: "article .content"
+
+  - name: "CBRF"
+    type: "api"
+    url: "https://api.cbrf.ru/v1/news"
+    schedule: "*/5 * * * *"
+    headers:
+      Authorization: "Bearer ${CBRF_TOKEN}"
+```
+
+**Поля источника:**
+| Поле | Тип | Описание |
+|------|-----|----------|
+| `name` | string | Уникальное имя → `source_name` в JSON |
+| `type` | enum | `rss` \| `html` \| `api` |
+| `url` | string | URL для запроса |
+| `schedule` | string | Cron (UTC) |
+| `headers` | map | Доп. заголовки (для `api`) |
+| `selector` | string | CSS селектор текста статьи (`html`) |
+| `list_selector` | string | Селектор списка статей (`html`) |
+| `link_selector` | string | Селектор ссылки на статью (`html`) |
+| `date_selector` | string | Селектор даты (`html`) |
+| `title_selector` | string | Селектор заголовка (`html`) |
+| `pdf` | bool | `true` если источник отдаёт PDF (docling OCR) |
+
+---
+
+## API Эндпоинты
+
+### POST `/api/news` — приём новости от демона
+
+**Request:**
+```json
+{
+  "raw_text": "Полный текст новости...",
+  "source_url": "https://rbc.ru/...",
+  "source_name": "RBC"
+}
+```
+
+**Response:** `201 Created`
+```json
+{"id": 123}
+```
+
+**Логика:** бэк вызывает Model A → получает структурированную выжимку → сохраняет в `news_db.digests`.
+
+---
+
+### GET `/api/push?user_id=...` — пуш при входе в приложение
+
+**Query:** `user_id` (SYNTHETIC_U из companies)
+
+**Response:** `200 OK`
+```json
+{
+  "push_flag": true,
+  "text": "Для вашего бизнеса сохранение ключевой ставки на 14% означает..."
+}
+```
+
+Если `push_flag: false` — `text` может быть `null` (пуш не нужен).
+
+---
+
+### POST `/api/chat` — вкладка аналитики
+
+**Request:**
+```json
+{
+  "user_id": "U_12345",
+  "query": "Как новость повлияет на закупки сырья?"
+}
+```
+`query` опционален — если пусто, вернётся общий обзор.
+
+**Response:** `200 OK`
+```json
+{
+  "text": "Развёрнутый ответ с рисками, возможностями и позицией Альфа-Банка..."
+}
+```
+
+---
+
+## Форматы данных (JSON)
+
+### Model A Request (Backend → Model A)
+```json
+{"raw_text": "...", "source_url": "...", "source_name": "RBC"}
+```
+
+### Model A Response → `news_db.digests`
+```json
+{
+  "id": null,
+  "industry_id_list": ["46.72.2", "07.29.4"],
+  "region": "77",
+  "city": "Москва",
+  "country": "Россия (RU)",
+  "source": "RBC",
+  "text": "выжимка новости"
+}
+```
+
+### Model B Push Request
+```json
+{
+  "company_profile": { ... },      // companies + groups
+  "news_digests": [ { ... }, ... ], // последние N записей
+  "user_query": null
+}
+```
+
+### Model B Chat Request
+```json
+{
+  "company_profile": { ... },
+  "news_digests": [ { ... }, ... ],
+  "user_query": "Как новость повлияет на закупки?"
+}
+```
+
+---
+
+## База данных
+
+### users_db
+- `companies` — 6 861 запись (target_companies.csv)
+- `groups` — 4 805 запись (target_groups.csv)
+
+### news_db
+- `digests` — выжимки новостей (поля = Model A response + `id`, `created_at`)
+
+**Миграции:** в `migrations/` (golang-migrate формат). Применяются автоматически при старте или вручную:
+```bash
+docker compose exec backend migrate -path migrations -database "postgres://..." up
+```
+
+---
+
+## Загрузка CSV в users_db
+
+Файлы: `target_companies.csv`, `target_groups.csv` (разделитель `;`, кодировка `utf-8-sig`, JSON-поля внутри).
+
+```bash
+python scripts/load_csv.py \
+  --companies /path/target_companies.csv \
+  --groups /path/target_groups.csv \
+  --dsn "postgres://user:pass@host:5432/users_db"
+```
+
+Скрипт парсит JSON-поля (`ADDITIONAL_SECTORS`, `TARGET_COMPANY_IDS`, `MAINOKVED_NAMES` и др.) и делает `INSERT ... ON CONFLICT DO UPDATE`.
+
+---
+
+## Разработка
+
+### Запуск без Docker (для разработки)
+
+```bash
+# 1. Поднимите PostgreSQL локально или в докере
+docker run -d --name pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+
+# 2. Создайте БД
+psql -h localhost -U postgres -c "CREATE DATABASE users_db;"
+psql -h localhost -U postgres -c "CREATE DATABASE news_db;"
+
+# 3. Примените миграции
+migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/users_db?sslmode=disable" up
+migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/news_db?sslmode=disable" up
+
+# 4. Загрузите CSV
+python scripts/load_csv.py ...
+
+# 5. Запустите бэк
+go run cmd/backend/main.go
+
+# 6. В другом терминале — демон
+cd daemon && python main.py
+```
+
+### Зависимости Go
+
+```bash
+go mod tidy
+go mod verify
+```
+
+Основные пакеты:
+- `github.com/go-chi/chi/v5` — роутер
+- `github.com/jackc/pgx/v5` — PG драйвер
+- `github.com/spf13/viper` — конфиг
+- `github.com/google/uuid` — генерация ID
+
+### Зависимости Python (daemon)
+
+```bash
+cd daemon
+pip install -r requirements.txt  # создайте на базе docling, beautifulsoup4, feedparser, httpx, pyyaml, apscheduler
+```
+
+---
+
+## Сборка Docker образа
+
+```bash
+docker build -t alpha-hack-backend .
+```
+
+**Dockerfile** — multi-stage:
+1. `builder` (golang:1.22) — компиляция Go бинаря
+2. `python-base` (python:3.11-slim) — установка docling + системных зависимостей
+3. `final` (debian:bookworm-slim) — копирует бинарь + Python окружение, entrypoint через supervisor
+
+---
+
+## Переменные для CI/CD
+
+В продакшене прокидывайте через secrets:
+- `POSTGRES_PASSWORD`
+- `MODEL_B_API_KEY`
+- `MODEL_A_URL` (если внутренний сервис)
+
+Остальные — через config maps / env файлы.
+
+---
+
+## Мониторинг и логи
+
+- Логи: stdout/stderr (JSON structured рекомендуется)
+- Метрики: добавить `/metrics` (Prometheus) в handler
+- Трейсинг: OpenTelemetry → Jaeger/Tempo (при необходимости)
+
+---
+
+## Troubleshooting
+
+| Проблема | Решение |
+|----------|---------|
+| `connection refused` к PG | Проверьте `POSTGRES_HOST`, healthcheck postgres, `depends_on` |
+| Model A timeout | Увеличьте timeout в `model_a` клиенте, проверьте доступность URL |
+| Model B 401 | Проверьте `MODEL_B_API_KEY`, срок действия токена |
+| Демон не шлёт новости | Логи демона: `docker compose logs backend \| grep daemon`, проверьте `sources.yaml` |
+| CSV не загружается | Проверьте разделитель `;`, кодировку `utf-8-sig`, валидность JSON в полях |
+
+---
+
+## Полезные команды
+
+```bash
+# Логи
+docker compose logs -f backend
+docker compose logs -f postgres
+
+# Вход в контейнер
+docker compose exec backend sh
+docker compose exec postgres psql -U postgres -d users_db
+
+# Пересборка после изменений кода
+docker compose up --build -d backend
+
+# Остановка с удалением volumes (полная очистка)
+docker compose down -v
+
+# Миграции вручную
+docker compose exec backend migrate -path migrations -database "postgres://postgres:postgres@postgres:5432/users_db?sslmode=disable" up
+```
+
+---
+
+## Ссылки
+
+- [Архитектура](architecture.md) — полное описание схемы, форматов, БД
+- [Задача (Alpha Hack)](../task/Альфа%20Хак_Новостная%20аналитика.md)
+- [Концепция](../task/concept.md)
+- Данные: `../data/2026-10-24_13-09-26_907003/`
+
+---
+
+## Лицензия
+
+Внутренний проект Альфа-Банк. Не для публичного распространения.
