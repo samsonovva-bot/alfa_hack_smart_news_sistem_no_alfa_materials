@@ -697,11 +697,7 @@ docker compose exec backend python daemon/main.py
 ## Ссылки
 
 - [Архитектура](architecture.md) — полное описание схемы, форматов, БД
-- [Задача (Alpha Hack)](../task/Альфа%20Хак_Новостная%20аналитика.md)
-- [Концепция](../task/concept.md)
 - Данные: `../data/`
-- Prompt для генерации sources.yaml: `prompt.md`
-
 ---
 
 ## Лицензия
