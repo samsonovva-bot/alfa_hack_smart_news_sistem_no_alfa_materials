@@ -204,8 +204,18 @@ CSV_DATA_PATH=../../Библиотека\ исследований/Выгруз�
 Это демонстрационный источник для хакатона. Реальные источники в списке сохранены.
 
 Адрес по умолчанию — `http://analytics-source:8000/api/v1/reports`: имя сервиса
-симулятора и внутренний порт Docker. Сначала запустите подготовленный ранее
-`analytics-source-simulator` командой `docker compose up --build -d` из его папки.
+симулятора и внутренний порт Docker. Исходный сайт находится в
+[`analytics-source-simulator/`](analytics-source-simulator/README.md) этого репозитория.
+Из корня проекта запустите его, предварительно указав `PDF_HOST_DIR` в `.env`:
+
+```bash
+cd analytics-source-simulator
+cp .env.example .env
+# Укажите абсолютный PDF_HOST_DIR в .env: исходные PDF в Git не включены.
+docker compose up --build -d
+cd ../backend
+```
+
 Затем из `backend/` подключите бэкенд к сети симулятора:
 
 ```bash
@@ -216,8 +226,8 @@ docker compose -f docker-compose.yml -f docker-compose.analytics.yaml up --build
 это `analytics-source-simulator_default` (если имя Compose-проекта не переопределяли).
 При другом имени задайте `ALFA_ANALYTICS_NETWORK` в `backend/.env`. Связь между
 контейнерами сохраняется при их пересоздании; стандартная сеть бэкенда с PostgreSQL
-также остаётся подключена. Сам симулятор в этом GitHub-репозитории не создаётся
-повторно: используется проект, уже подготовленный в отдельной папке на компьютере.
+также остаётся подключена. Сайт, API, Docker Compose, тесты и инструкции симулятора
+хранятся в `analytics-source-simulator/`; PDF и локальные настройки остаются на компьютере.
 
 Адрес можно переопределить через окружение демона, не редактируя YAML:
 

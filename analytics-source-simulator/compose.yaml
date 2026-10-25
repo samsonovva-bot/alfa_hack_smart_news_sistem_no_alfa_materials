@@ -1,0 +1,43 @@
+services:
+  analytics-source:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: analytics-source-simulator:local
+    init: true
+    restart: unless-stopped
+    environment:
+      PDF_SOURCE_DIR: /data/pdfs
+      METADATA_FILE: /data/metadata/metadata.json
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8000}:8000"
+    volumes:
+      - type: bind
+        source: "${PDF_HOST_DIR:?Укажите абсолютный путь PDF_HOST_DIR в .env}"
+        target: /data/pdfs
+        read_only: true
+        bind:
+          create_host_path: false
+      # Существующий JSON остаётся на компьютере и переживает пересоздание.
+      # Приложение только читает метаданные; редактируйте data/metadata.json на хосте.
+      - type: bind
+        source: ./data
+        target: /data/metadata
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import json, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); assert json.load(r)['status'] == 'ok'"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
