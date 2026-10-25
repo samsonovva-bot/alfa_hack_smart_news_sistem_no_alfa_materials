@@ -1,4 +1,17 @@
 sources:
+  # Локальный симулятор аналитики Альфа-Банка, отдельный сервис в общей Docker-сети.
+  # Для другого адреса задайте ALFA_ANALYTICS_SOURCE_URL в окружении демона.
+  - name: "ALFA_Analytics_Simulator"
+    type: "api"
+    url: "http://analytics-source:8000/api/v1/reports"
+    url_env: "ALFA_ANALYTICS_SOURCE_URL"
+    schedule: "*/15 * * * *"
+    headers:
+      "Accept": "application/json"
+    format: "report_catalog"
+    page_size: 100
+    pdf: true
+
   # Федеральные российские СМИ
   - name: "RBK"
     type: "rss"

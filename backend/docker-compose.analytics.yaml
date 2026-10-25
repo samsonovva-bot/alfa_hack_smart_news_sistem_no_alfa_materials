@@ -1,0 +1,12 @@
+# Подключение бэкенда к сети отдельно запущенного analytics-source-simulator.
+# Использование: docker compose -f docker-compose.yml -f docker-compose.analytics.yaml up --build -d
+services:
+  backend:
+    networks:
+      - default
+      - analytics
+
+networks:
+  analytics:
+    external: true
+    name: "${ALFA_ANALYTICS_NETWORK:-analytics-source-simulator_default}"

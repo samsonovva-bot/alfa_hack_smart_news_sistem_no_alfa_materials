@@ -7,6 +7,7 @@ import os
 import sys
 import signal
 import logging
+import hashlib
 from pathlib import Path
 
 # Add daemon directory to path
@@ -61,7 +62,7 @@ class NewsDaemon:
         """Process a single source: fetch, parse, send to backend."""
         name = source.get('name', 'unknown')
         source_type = source.get('type', 'rss')
-        url = source.get('url')
+        url = os.environ.get(source.get('url_env', '')) or source.get('url')
 
         if not url:
             logger.warning(f"Source {name}: no URL, skipping")
@@ -82,10 +83,38 @@ class NewsDaemon:
 
             # Process each item
             for item in items:
+                if source.get('pdf', False):
+                    try:
+                        item['content'] = self._parse_pdf(item, source.get('headers', {}))
+                    except Exception as exc:
+                        logger.error(f"PDF failed for {item.get('url')}: {exc}")
+                        continue
                 self._process_item(item, name)
 
         except Exception as e:
             logger.error(f"Error processing source {name}: {e}", exc_info=True)
+
+    def _parse_pdf(self, item: dict, headers: dict) -> str:
+        """Download original bytes, verify catalogue integrity, then invoke Docling."""
+        if not item.get('url'):
+            raise ValueError('PDF item has no download URL')
+        response = self.fetchers['api'].client.get(
+            item['url'], headers={**headers, 'Accept': 'application/pdf'}, timeout=60,
+        )
+        response.raise_for_status()
+        content = response.content
+        if response.headers.get('content-type', '').split(';')[0].strip().lower() != 'application/pdf':
+            raise ValueError('PDF endpoint did not return application/pdf')
+        if not content.startswith(b'%PDF-'):
+            raise ValueError('Downloaded document has no PDF header')
+        if item.get('size_bytes') is not None and len(content) != item['size_bytes']:
+            raise ValueError('PDF size does not match catalogue')
+        if item.get('sha256') and hashlib.sha256(content).hexdigest() != item['sha256']:
+            raise ValueError('PDF SHA-256 does not match catalogue')
+        text = self.parser.parse(content)
+        if not text or not text.strip():
+            raise ValueError('Docling extracted no text from PDF')
+        return text
 
     def _process_item(self, item: dict, source_name: str):
         """Process a single news item: extract text, send to backend."""

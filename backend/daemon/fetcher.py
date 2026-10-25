@@ -3,6 +3,7 @@ Fetchers for different source types: RSS, HTML, API.
 """
 
 import logging
+from urllib.parse import urljoin
 from typing import List, Dict, Any
 import feedparser
 import httpx
@@ -146,6 +147,9 @@ class APIFetcher:
         headers = source_config.get('headers', {})
 
         try:
+            if source_config.get('format') == 'report_catalog':
+                return self._fetch_report_catalog(url, source_config)
+
             response = self.client.get(url, headers=headers)
             response.raise_for_status()
             data = response.json()
@@ -183,3 +187,51 @@ class APIFetcher:
         except Exception as e:
             logger.error(f"API fetch failed for {url}: {e}")
             return []
+
+    def _fetch_report_catalog(self, url: str, config: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Read every page of the simulator API and resolve original PDF URLs."""
+        page_size = config.get('page_size', 20)
+        if type(page_size) is not int or not 1 <= page_size <= 100:
+            raise ValueError('report_catalog page_size must be between 1 and 100')
+        items = []
+        seen = set()
+        offset = 0
+        expected_total = None
+        while True:
+            page_url = httpx.URL(url).copy_set_param('limit', page_size).copy_set_param('offset', offset)
+            response = self.client.get(page_url, headers=config.get('headers', {}))
+            response.raise_for_status()
+            page = response.json()
+            if not isinstance(page, dict) or not isinstance(page.get('items'), list):
+                raise ValueError('report_catalog must contain an items list')
+            total = page.get('total')
+            if type(total) is not int or total < 0:
+                raise ValueError('report_catalog total must be a non-negative integer')
+            if expected_total is not None and total != expected_total:
+                raise ValueError('report_catalog changed during pagination; retry next poll')
+            expected_total = total
+            if not page['items'] and offset < total:
+                raise ValueError('report_catalog returned an empty page before total')
+            for report in page['items']:
+                if not isinstance(report, dict) or not report.get('id') or not report.get('download_url'):
+                    raise ValueError('report_catalog document has no id or download_url')
+                if report['id'] in seen:
+                    raise ValueError('report_catalog repeated a document during pagination')
+                seen.add(report['id'])
+                pdf_url = httpx.URL(urljoin(str(response.url), report['download_url']))
+                origin = httpx.URL(str(response.url))
+                if (pdf_url.scheme, pdf_url.host, pdf_url.port) != (origin.scheme, origin.host, origin.port):
+                    raise ValueError('report_catalog PDF link must use the catalogue origin')
+                items.append({
+                    'title': report.get('title') or report.get('filename') or '',
+                    'content': report.get('description') or '',
+                    'url': str(pdf_url),
+                    'published_at': report.get('published_at') or '',
+                    'sha256': report.get('sha256'),
+                    'size_bytes': report.get('size_bytes'),
+                })
+            offset += len(page['items'])
+            if offset >= total:
+                if offset != total:
+                    raise ValueError('report_catalog items exceed total')
+                return items
