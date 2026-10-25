@@ -1,0 +1,51 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: alpha-hack-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: alpha-hack-backend
+    environment:
+      - PORT=8080
+      - POSTGRES_HOST=postgres
+      - POSTGRES_PORT=5432
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - USERS_DB=users_db
+      - NEWS_DB=news_db
+      - MODEL_A_URL=http://host.docker.internal:8081/v1/process
+      - MODEL_A_MODEL=gemma-4-26b-a4b-it
+      - MODEL_B_BASE_URL=https://changellenge.up.railway.app/v1
+      - MODEL_B_API_KEY=${MODEL_B_API_KEY}
+      - MODEL_B_MODEL=${MODEL_B_MODEL}
+      - DAEMON_POLL_INTERVAL=300
+      - DAEMON_SOURCES_CONFIG=/app/daemon/sources.yaml
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+
+volumes:
+  postgres_data:
