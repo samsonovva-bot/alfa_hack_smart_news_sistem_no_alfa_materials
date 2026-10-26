@@ -1,168 +1,241 @@
-# Backend — Новостная аналитика (Alpha Hack)
+# Альфа-Бизнес: персонализированная новостная аналитика
 
-Микросервис для персонализированной новостной аналитики крупного бизнеса.
-Принимает сырые новости от демона, обогащает их через Model A, сохраняет в БД,
-а при заходе пользователя формирует персонализированный инсайт через Model B.
+Интеллектуальный сервис для принятия бизнес-решений: объединяет внешние новости, аналитические материалы Альфа-Банка и контекст компании, чтобы объяснять влияние событий на конкретный бизнес, выделять риски, возможности и возможные следующие действия.
 
----
+Проект разработан для кейса «Новостная аналитика для принятия бизнес-решений» хакатона Альфа-Банка. Основная аудитория — собственники, генеральные и финансовые директора, казначейство и другие ЛПР крупного бизнеса. В задании крупный бизнес определяется выручкой свыше 15 млрд рублей. Исследовательская выборка дополнительно включает средний бизнес; результаты этих сегментов следует оценивать раздельно.
 
-## Архитектура (кратко)
+## Содержание
 
-```
-┌─────────────┐   POST /api/news   ┌─────────────┐   HTTP/JSON   ┌─────────────┐
-│ News Daemon │ ─────────────────▶ │  Backend    │ ────────────▶ │  Model A    │
-│  (Python)   │  {raw_text, ...}   │   (Go)      │               │  (external) │
-└─────────────┘                    │   :8080     │               └─────────────┘
-                                   └──────┬──────┘
-                                          │
-                    ┌─────────────────────┼─────────────────────┐
-                    ▼                     ▼                     ▼
-           ┌─────────────────┐   ┌─────────────────┐   ┌─────────────────┐
-           │  PostgreSQL     │   │  Model B        │   │  Frontend       │
-           │  (separate      │   │  (external API) │   │  (Alfa-Business)│
-           │   container)    │   │                 │   │                 │
-           │ users_db        │   │ changellenge.up │   │ GET /api/push   │
-           │ news_db         │   │ .railway.app/v1 │   │ POST /api/chat  │
-           └─────────────────┘   └─────────────────┘   └─────────────────┘
-```
+1. [Назначение и пользовательский сценарий](#назначение-и-пользовательский-сценарий)
+2. [Архитектура и компоненты](#архитектура-и-компоненты)
+3. [Данные и персонализация](#данные-и-персонализация)
+4. [Окружение и зависимости](#окружение-и-зависимости)
+5. [Запуск](#запуск)
+6. [Конфигурация](#конфигурация)
+7. [API и модель данных](#api-и-модель-данных)
+8. [Пошаговый сценарий проверки](#пошаговый-сценарий-проверки)
+9. [Метрики и мониторинг](#метрики-и-мониторинг)
+10. [Безопасность и сопровождение](#безопасность-и-сопровождение)
+11. [Материалы и версия решения](#материалы-и-версия-решения)
 
-- **Backend** — Go HTTP сервер (порт 8080), 3 эндпоинта
-- **News Daemon** — Python процесс в том же контейнере, опрашивает источники, шлёт на `/api/news`
-- **PostgreSQL** — отдельный контейнер, две БД: `users_db`, `news_db`
-- **Model A** — внешний сервис (другая команда), HTTP JSON API
-- **Model B** — внешний API (`https://changellenge.up.railway.app/v1`), Bearer token auth
+## Назначение и пользовательский сценарий
 
----
+Сервис отвечает на шесть вопросов: что произошло; почему это важно для компании; какие последствия возможны; как событие оценивает банк; какие действия стоит рассмотреть; на каких источниках и признаках основан вывод.
 
-## Структура проекта
+Основной сценарий:
 
-```
-backend/
-├── go.mod / go.sum
-├── .env.example           # шаблон конфигурации (в git)
-├── .env                   # локальные секреты (НЕ в git!)
-├── Dockerfile             # multi-stage: Go + Python (docling)
-├── docker-compose.yml     # локальный запуск: backend + postgres
-├── architecture.md        # полное описание архитектуры
-├── cmd/backend/main.go    # entry point
-├── internal/
-│   ├── config/            # загрузка .env (viper)
-│   ├── db/                # пулы PG, миграции (pgx/sqlx)
-│   ├── model_a/           # клиент Model A
-│   ├── model_b/           # клиент Model B
-│   ├── user_profile/      # репозиторий companies/groups
-│   ├── news_digest/       # репозиторий digests
-│   ├── prompt/            # сборка промпта для Model B
-│   └── handler/           # HTTP хендлеры (Chi)
-├── daemon/
-│   ├── sources.yaml       # конфиг источников (stub)
-│   ├── main.py            # entry point демона
-│   ├── fetcher/           # RSS/HTML/API fetch
-│   ├── parser/            # docling + BeautifulSoup
-│   └── client/            # HTTP клиент к бэку
-├── migrations/            # SQL миграции (golang-migrate)
-│   ├── 0001_init_users_db.up/down.sql
-│   └── 0002_init_news_db.up/down.sql
-└── scripts/
-    ├── load_csv.py        # загрузка CSV в users_db
-    └── init-databases.sh  # создание БД при старте postgres
+1. Пользователь открывает кабинет Альфа-Бизнеса и нажимает «Войти».
+2. Система определяет компанию и показывает доступный бизнес-контекст.
+3. На главном экране появляется уведомление — постоянная точка входа в аналитику.
+4. По кнопке «Подробнее» пользователь переходит в персональную ленту.
+5. Карточка содержит новость, интерпретацию для бизнеса, рекомендацию и источники.
+6. Пользователь раскрывает материал, сохраняет рекомендацию, оценивает полезность, указывает причину отказа, копирует текст либо отмечает намерение применить совет.
+7. Уточняющий вопрос можно задать в чате. Необязательные опросы собирают обратную связь.
+
+Факты события, экспертная позиция банка и вывод AI должны различаться по происхождению. Банковские показатели, счета и другие виджеты демонстрационного кабинета обозначены как демонстрационные данные.
+
+## Архитектура и компоненты
+
+```mermaid
+flowchart TD
+    Sources[Внешние новости: RSS / HTML / API] --> Daemon[News Daemon: Python]
+    Reports[PDF аналитики Альфа-Банка] --> Catalog[Симулятор источника аналитики]
+    Catalog -. получение PDF и извлечение текста .-> Daemon
+    Daemon -->|POST /api/news| Backend[Backend: Go / Chi]
+    Backend -->|Model A: классификация| Analyser[Analyser: FastAPI]
+    Analyser --> Gateway[LLM-шлюз организаторов]
+    Analyser --> Backend
+    Backend --> NewsDB[(news_db: digests)]
+    CSV[Профили компаний и групп из CSV] --> UsersDB[(users_db: companies / groups)]
+    UsersDB --> Backend
+    NewsDB --> Backend
+    Backend -->|Профиль + новости + вопрос| ModelB[Model B: персональная интерпретация]
+    ModelB --> Backend
+    Frontend[React: кабинет / лента / чат] <-->|HTTP / JSON| Backend
 ```
 
----
+Схема показывает общий состав проекта. Доступность конкретных интеграций определяется выбранным коммитом: разработка компонентов велась в нескольких ветках, перечисленных в конце README. Пунктир выделяет отдельную интеграцию каталога документов с обработчиком новостей.
 
-## Быстрый старт (локально)
+| Компонент | Назначение | Основные файлы |
+|---|---|---|
+| Frontend | Кабинет, уведомление, лента, чат, действия и опросы | `frontend/src/`, `frontend/README.md` |
+| Backend | Приём новостей, бизнес-профили, подготовка контекста, push и chat | `backend/cmd/backend/main.go`, `backend/internal/` |
+| News Daemon | Опрос источников по расписанию, извлечение текста, отправка в backend | `backend/daemon/` |
+| Model A / Analyser | Классификация по ОКВЭД и географии, источник, краткая выжимка | `analyser/main.py`, `analyser/industries.csv` |
+| Model B | Персонализированная интерпретация с контекстом компании и группы | `backend/internal/model_b/`, `backend/internal/prompt/` |
+| PostgreSQL | Профили и новостные выжимки в двух БД | `backend/migrations/` |
+| Источник аналитики | Каталог, просмотр и скачивание предоставленных PDF | `analytics-source-simulator/` в ветке `backend` |
+| Исследования | Очистка данных, анализ связей и подготовка бизнес-профилей | `Библиотека исследований/analiz_csv.ipynb` |
+| Методика оценки | Продуктовые, технические и AI-метрики | `docs/metrics.md` в ветке `samsonovva/metrics-description` |
 
-### 1. Клонирование и чек-аут ветки
+### Обработка материалов и AI
+
+News Daemon поддерживает RSS, HTML и JSON API. Источники и cron-расписания задаются в `sources.yaml`; планировщик работает с часовым поясом UTC. HTML обрабатывается BeautifulSoup; для PDF предусмотрен Docling с OCR и извлечением таблиц. Клиент отправки новостей выполняет до трёх попыток с увеличением задержки.
+
+Model A получает текст и справочник отраслей, обращается к разрешённой LLM и возвращает структурированный JSON. Полные коды ОКВЭД сверяются со справочником; повторения удаляются. Для России сохраняются регион и город, для других стран эти поля нормализуются в `null`. При неразборчивом ответе предусмотрен повтор с просьбой исправить формат; при сетевых ошибках и 5xx используется резервный шлюз. Текст новости ограничивается 30 000 символами.
+
+Backend сохраняет выжимку, загружает профиль компании и, при наличии, её группы. В базовой реализации в контекст Model B передаются до 20 последних выжимок и вопрос пользователя. Репозиторий новостей также содержит методы отбора по отраслям, региону и стране; наличие этих методов само по себе не означает их использование во всех маршрутах.
+
+Требование задания к агентной логике включает планирование, реальные обращения к инструментам, сохранение контекста, самопроверку и адаптацию. Профилирование, сбор материалов, классификация и интерпретация образуют многоэтапный процесс; полноту агентной реализации следует подтверждать трассами фактических выполнений. Повтор запроса для исправления JSON отдельно не доказывает выполнение всех требований агентности.
+
+## Данные и персонализация
+
+В публичной версии для загрузки используются собственные CSV. Код и выводы исследования сохранены в ноутбуке.
+
+### Признаки бизнес-контекста
+
+У компании используются основной ОКВЭД и его описание, дополнительные отрасли, форма собственности, возраст, стадия развития, численность, выручка, банковские продукты, география, сведения ФТС и принадлежность к группе. Групповой профиль объединяет известную выручку, отрасли, регионы, города, страны и другие характеристики участников.
+
+Дополнительные отрасли формируются через финансовое окружение. Рабочий порог — 20% наблюдаемого потока отдельно по поступлениям и переводам. Условие может выполняться для контрагента либо для его группы в совокупности. Внутренние платежи группы отделяются от внешних. В рабочих датафреймах отраслевой вес рассчитывается как максимум доли выбранных связей отрасли в IN и OUT.
+
+В итоговых CSV сохраняется упорядоченный список `ADDITIONAL_SECTORS`; числовые `SECTOR_IMPORTANCE` и основания `SECTOR_BASIS` не экспортируются. Нельзя восстанавливать из позиции отрасли проценты финансовой зависимости или вероятность релевантности. Дополнительные отрасли получены для 3 330 компаний — 48,54% выборки.
+
+При интерпретации учитываются границы данных:
+
+- `fis_face.csv` служит для тестового выбора компании; география физического лица не становится признаком бизнес-релевантности.
+- Наличие кредита не раскрывает сумму, валюту, ставку и срок договора.
+- Платёж без назначения не устанавливает роль поставщика или покупателя.
+- Сумма выручки участников группы не является консолидированной выручкой; доля рынка в экспортируемых профилях не рассчитана.
+- Отсутствующие сведения и пустые списки следует различать; неизвестные значения нельзя дополнять вымышленными фактами.
+
+CSV читаются с разделителем `;`, в кодировке `utf-8-sig`. Идентификаторы и коды ОКВЭД сохраняются строками, JSON-поля разбираются в массивы и объекты.
+
+### Каталог аналитики
+
+Симулятор поддерживает просмотр, поиск и скачивание PDF из подключённой пользователем папки.
+
+## Окружение и зависимости
+
+| Часть | Требования и фиксация |
+|---|---|
+| Docker | Docker Engine/Desktop и Docker Compose с командой `docker compose` |
+| Frontend | Node.js 20.19+ либо 22.12+; зависимости фиксирует `frontend/package-lock.json`, установка через `npm ci` |
+| Backend | Версия языка указана в `backend/go.mod` — `go 1.27.3`; зависимости фиксируют `go.mod` и `go.sum` |
+| Python | Образы: Python 3.11 для backend/daemon, Python 3.12 для analyser; локальное окружение должно поддерживать зависимости выбранного компонента |
+| PostgreSQL | PostgreSQL 16; постоянный Docker volume для данных |
+| LLM | Ключ команды и сетевой доступ к шлюзам организаторов |
+| PDF | Папка с собственными документами и абсолютный `PDF_HOST_DIR` для симулятора |
+
+В `analyser/requirements.txt` и `backend/daemon/requirements.txt` используются нижние границы версий. Они не являются полными lock-файлами. У симулятора есть отдельный `requirements-lock.txt`. Для воспроизведения сдаваемого окружения нужно сохранять версии образов и фактический набор Python-зависимостей.
+
+## Запуск
+
+Команды ниже рассчитаны на bash/zsh. Секреты задаются локально в `.env` и не добавляются в Git.
+
+### 1. Основная ветка и интерфейс
 
 ```bash
-# Клонируйте репозиторий
-git clone <repo-url>
-cd <repo-name>
-
-# Переключитесь на ветку разработки (backend)
-git checkout backend
-
-# Проверьте статус
-git status
-```
-
-### 2. Подготовка `.env`
-
-```bash
-cd backend
+git clone https://github.com/samsonovva-bot/alfa_hack_smart_news_sistem.git
+cd alfa_hack_smart_news_sistem
+git switch main
+cd frontend
+npm ci
 cp .env.example .env
-# Отредактируйте .env (см. раздел "Конфигурация" ниже):
-#   - MODEL_A_URL (URL сервиса Model A)
-#   - MODEL_B_API_KEY (ключ от changellenge.up.railway.app) — ОБЯЗАТЕЛЬНО
-#   - MODEL_B_MODEL (выберите из списка в .env.example)
+npm run dev
 ```
 
-### 3. Запуск через Docker Compose (рекомендуется)
+Открыть [кабинет](http://127.0.0.1:3000). Dev-прокси направляет `/api/*` и `/health` на `http://localhost:8080`. Маршруты интерфейса: `/` — кабинет, `/feed` — лента и чат, `/recommendations` — переход в `/feed`.
+
+`VITE_USE_MOCK=auto` позволяет посмотреть демонстрационную ленту при отсутствии соответствующих серверных маршрутов. Активация отмечается бейджем `MOCK`. Чат требует настоящего backend и не генерирует демонстрационные AI-ответы. Для приёмки с реальными данными используйте `VITE_USE_MOCK=false`; сборка для оценки: `npm run build -- --mode evaluation`.
+
+### 2. Backend, PostgreSQL и analyser в основной ветке
+
+Из корня репозитория:
 
 ```bash
-docker compose up --build -d
-# Поднимется:
-#   - postgres:5432 (users_db, news_db)
-#   - backend:8080  (Go server + Python daemon под supervisor)
-```
-
-### 4. Загрузка тестовых данных (CSV → users_db)
-
-CSV лежат в репозитории:
-```
-../data/
-  target_companies.csv
-  target_groups.csv
-```
-
-```bash
-# Через скрипт (нужен Python + pandas внутри контейнера)
-docker compose exec backend python scripts/load_csv.py \
-  --companies ../../Библиотека\ исследований/Выгрузки\ датафреймов/target_companies.csv \
-  --groups ../../Библиотека\ исследований/Выгрузки\ датафреймов/target_groups.csv \
-  --dsn "postgres://postgres:postgres@postgres:5432/users_db"
-```
-
-### 5. Проверка
-
-```bash
-# Health check
+cp backend/.env.example backend/.env
+# Заполните MODEL_B_API_KEY и MODEL_B_MODEL в backend/.env.
+docker compose --env-file backend/.env -f backend/docker-compose.yml up --build -d
+docker compose --env-file backend/.env -f backend/docker-compose.yml ps
 curl http://localhost:8080/health
-
-# Тестовый пуш (нужен существующий user_id из companies)
-curl "http://localhost:8080/api/push?user_id=U_12345"
-
-# Тестовый чат
-curl -X POST http://localhost:8080/api/chat \
-  -H "Content-Type: application/json" \
-  -d '{"user_id": "U_12345", "query": "Как ключевая ставка влияет на мой бизнес?"}'
+curl http://localhost:8000/health
 ```
 
----
+Команда объединяет серверные компоненты в один Compose-проект. Интерфейс можно использовать через dev-сервер из предыдущего шага. Отдельная конфигурация `docker-compose.frontend.yml` описывает nginx-сборку frontend; относительные пути при объединении Compose-файлов считаются от базового файла.
 
-## Конфигурация (`.env`)
+### 3. Интеграционная конфигурация с каталогом PDF
 
-| Переменная | Обязательна | Описание |
-|------------|-------------|----------|
-| `PORT` | да | Порт HTTP сервера (default: 8080) |
-| `POSTGRES_HOST` | да | Хост БД (в compose: `postgres`, локально: `localhost`) |
-| `POSTGRES_PORT` | да | Порт PG (default: 5432) |
-| `POSTGRES_USER` | да | Пользователь PG |
-| `POSTGRES_PASSWORD` | да | Пароль PG |
-| `USERS_DB` | да | Имя БД профилей (default: `users_db`) |
-| `NEWS_DB` | да | Имя БД новостей (default: `news_db`) |
-| `MODEL_A_URL` | да | Full URL эндпоинта Model A (напр. `http://host.docker.internal:8081/v1/process`) |
-| `MODEL_A_MODEL` | нет | Имя модели для Model A (для логирования) |
-| `MODEL_B_BASE_URL` | да | Базовый URL Model B (фиксирован: `https://changellenge.up.railway.app/v1`) |
-| `MODEL_B_API_KEY` | да | **Секрет!** Bearer токен для Model B |
-| `MODEL_B_MODEL` | да | Имя модели (точное совпадение со списком ниже) |
-| `DAEMON_POLL_INTERVAL` | нет | Базовый интервал опроса источников, сек (default: 300) |
-| `DAEMON_SOURCES_CONFIG` | да | Путь к `sources.yaml` внутри контейнера |
-| `CSV_DATA_PATH` | нет | Путь к папке с CSV (default: `../../Библиотека исследований/Выгрузки датафреймов`) |
+В ветке `backend` дополнительно находится корневой `docker-compose.yml`, включающий PostgreSQL, analyser, backend и `analytics-source`. Для работы с этой конфигурацией используйте отдельную копию, сохранив основной checkout интерфейса:
 
-### Доступные модели Model B (копировать точно)
-
+```bash
+git clone --branch backend --single-branch \
+  https://github.com/samsonovva-bot/alfa_hack_smart_news_sistem.git \
+  ../alfa-news-services
+cd ../alfa-news-services
+cp .env.example .env
+# Заполните MODEL_B_API_KEY, MODEL_B_MODEL и абсолютный PDF_HOST_DIR.
+docker compose --env-file .env up --build -d
+docker compose ps
+docker compose logs --tail=100 backend analyser analytics-source
 ```
+
+Это конфигурация серверной интеграции; frontend запускается из `main`. В пределах сети Compose каталог доступен по `http://analytics-source:8000`, analyser — по `http://analyser:8000`, backend — по `http://backend:8080`. `localhost` внутри контейнера означает сам контейнер.
+
+Для автономного запуска каталога из checkout, где присутствует симулятор:
+
+```bash
+cd analytics-source-simulator
+cp .env.example .env
+# Задайте PDF_HOST_DIR; HOST_PORT=8001, если порт 8000 занят analyser.
+docker compose up --build -d
+```
+
+Открыть каталог и `/docs` на выбранном порту. Сканирование документов выполняется при запуске; после изменения состава папки нужен перезапуск.
+
+### 4. Загрузка профилей
+
+Скрипт `backend/scripts/load_csv.py` загружает компании и группы с `INSERT ... ON CONFLICT DO UPDATE`. Ему нужны pandas, SQLAlchemy и PostgreSQL-драйвер; это дополнительные зависимости загрузчика, которые следует установить в отдельное Python-окружение.
+
+```bash
+python3 -m venv .venv-import
+.venv-import/bin/python -m pip install pandas sqlalchemy psycopg2-binary
+.venv-import/bin/python backend/scripts/load_csv.py \
+  --companies 'data/target_companies.csv' \
+  --groups 'data/target_groups.csv' \
+  --dsn 'postgresql://postgres:postgres@localhost:5432/users_db'
+```
+
+Загрузку выполняйте после применения миграций. Для проверок используйте ID из собственной выгрузки.
+
+Остановка соответствующего серверного проекта: `docker compose down` с теми же файлами и параметрами запуска. Постоянный volume PostgreSQL сохраняет данные между запусками.
+
+## Конфигурация
+
+### Backend и демон
+
+| Переменная | Значение / назначение |
+|---|---|
+| `PORT` | HTTP-порт backend, обычно `8080` |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | `postgres:5432` в Compose, `localhost:5432` с хоста |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD` | Доступ к БД; локальные значения в Compose — `postgres` |
+| `USERS_DB`, `NEWS_DB` | `users_db`, `news_db` |
+| `MODEL_A_URL` | Полный URL классификации, `http://analyser:8000/classify` в Compose |
+| `MODEL_B_BASE_URL` | URL сервиса Model B; значение шаблона — `https://changellenge.up.railway.app/v1` |
+| `MODEL_B_API_KEY` | Секретный ключ команды |
+| `MODEL_B_MODEL` | Точное имя разрешённой модели |
+| `DAEMON_SOURCES_CONFIG` | Путь к YAML источников, в контейнере `/app/daemon/sources.yaml` |
+| `DAEMON_POLL_INTERVAL` | Параметр базового интервала, в шаблоне `300`; фактические задания задаются cron источников |
+| `BACKEND_URL` | Адрес backend для Python-демона; по умолчанию `http://localhost:8080` |
+
+Шаблон содержит `CSV_DATA_PATH` как ориентир размещения данных; загрузчик принимает реальные пути через `--companies` и `--groups`. Переменные, явно установленные в Compose, имеют приоритет над `env_file`.
+
+### Analyser и источник PDF
+
+| Переменная | Назначение |
+|---|---|
+| `LLM_API_KEY` | Ключ analyser; также поддерживаются `OPENAI_API_KEY` и `GEMINI_API_KEY` |
+| `LLM_MODEL` | По умолчанию `google/gemma-4-26b-a4b-it` |
+| `LLM_BASE_URL` | Один или несколько адресов шлюза через запятую |
+| `LLM_JSON_MODE` | `1` включает запрос JSON-формата |
+| `LLM_TIMEOUT`, `LLM_MAX_TOKENS` | По умолчанию 120 секунд и 4 000 токенов ответа |
+| `INDUSTRIES_PATH` | Альтернативный путь к справочнику; обычно `industries.csv` рядом с `main.py` |
+| `PDF_HOST_DIR` | Абсолютная папка PDF на хосте Docker |
+| `HOST_PORT` | Публикуемый порт автономного каталога, по умолчанию `8000` |
+| `PDF_SOURCE_DIR`, `METADATA_FILE` | Пути каталога и JSON-метаданных внутри приложения |
+
+Имена моделей, перечисленные в коде и материалах проекта:
+
+```text
 google/gemma-4-26b-a4b-it
 z-ai/glm-5.3-flash
 qwen/qwen3.6-35b-a3b
@@ -171,535 +244,201 @@ qwen/qwen3-vl-30b-a3b-instruct
 moonshotai/kimi-k2.6
 ```
 
-### Пример `.env` для docker-compose
+Кейс предусматривает общий дневной бюджет команды 500 ₽. Фактическую доступность моделей и остаток бюджета проверяют служебные методы analyser `/models` и `/budget`.
 
-```env
-PORT=8080
-POSTGRES_HOST=postgres
-POSTGRES_PORT=5432
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-USERS_DB=users_db
-NEWS_DB=news_db
-MODEL_A_URL=http://host.docker.internal:8081/v1/process
-MODEL_A_MODEL=gemma-4-26b-a4b-it
-MODEL_B_BASE_URL=https://changellenge.up.railway.app/v1
-MODEL_B_API_KEY=ваш_реальный_ключ
-MODEL_B_MODEL=google/gemma-4-26b-a4b-it
-DAEMON_POLL_INTERVAL=300
-DAEMON_SOURCES_CONFIG=./daemon/sources.yaml
-CSV_DATA_PATH=../../Библиотека\ исследований/Выгрузки\ датафреймов
-```
+### Frontend
 
----
+| Переменная | Назначение |
+|---|---|
+| `VITE_API_BASE` | Пустое значение — same-origin API; внешний URL требует настройки CORS |
+| `VITE_USE_MOCK` | `auto` — fallback при 404/сетевой ошибке; `true` — демонстрационные маршруты; `false` — серверный режим |
+| `VITE_ENVIRONMENT` | Среда событий: `local`, `integration`, `production` |
+| `VITE_DEMO_USER_IDS` | Пул демонстрационных ID, по умолчанию `1,2,3,4,5,6,7,8,9,10` |
+| `VITE_APP_TITLE` | Заголовок приложения |
+| `VITE_FRONTEND_VERSION` | Версия интерфейса в телеметрии |
 
-## Конфигурация демона (`daemon/sources.yaml`)
+`VITE_*` подставляются при сборке. После изменения нужен перезапуск dev-сервера или пересборка образа. Ответы 401/403/500 и тайм-ауты не должны подменяться демонстрационным успехом.
 
-Файл **не в git** (или stub). Заполняется командой источников.
+## API и модель данных
 
-```yaml
-sources:
-  - name: "RBC"                    # попадёт в поле source_name
-    type: "rss"                    # rss | html | api
-    url: "https://rbc.ru/rss/..."  # URL для опроса
-    schedule: "*/10 * * * *"       # cron (UTC)
+### Базовый HTTP API backend
 
-  - name: "Kommersant"
-    type: "html"
-    url: "https://www.kommersant.ru/section/economics"
-    schedule: "0 * * * *"
-    list_selector: ".article-list .item"
-    link_selector: "a@href"
-    title_selector: "a.title"
-    date_selector: ".date"
-    selector: "article .content"
+| Метод | Путь | Контракт |
+|---|---|---|
+| GET | `/health` | `{"status":"ok"}` |
+| POST | `/api/news` | Принимает `raw_text`, `source_url`, `source_name`; классифицирует и сохраняет, возвращает `201` и `id` |
+| GET | `/api/push?user_id=...` | Персональный ответ `push_flag`, `text` |
+| POST | `/api/chat` | Принимает `user_id`, необязательный `query`; возвращает `text` |
 
-  - name: "CBRF"
-    type: "api"
-    url: "https://api.cbrf.ru/v1/news"
-    schedule: "*/5 * * * *"
-    headers:
-      Authorization: "Bearer ${CBRF_TOKEN}"
-```
-
-**Поля источника:**
-| Поле | Тип | Описание |
-|------|-----|----------|
-| `name` | string | Уникальное имя → `source_name` в JSON |
-| `type` | enum | `rss` \| `html` \| `api` |
-| `url` | string | URL для запроса |
-| `schedule` | string | Cron (UTC) |
-| `headers` | map | Доп. заголовки (для `api`) |
-| `selector` | string | CSS селектор текста статьи (`html`) |
-| `list_selector` | string | Селектор списка статей (`html`) |
-| `link_selector` | string | Селектор ссылки на статью (`html`) |
-| `date_selector` | string | Селектор даты (`html`) |
-| `title_selector` | string | Селектор заголовка (`html`) |
-| `pdf` | bool | `true` если источник отдаёт PDF (docling OCR) |
-
----
-
-## API Эндпоинты
-
-### POST `/api/news` — приём новости от демона
-
-**Request:**
-```json
-{
-  "raw_text": "Полный текст новости...",
-  "source_url": "https://rbc.ru/...",
-  "source_name": "RBC"
-}
-```
-
-**Response:** `201 Created`
-```json
-{"id": 123}
-```
-
-**Логика:** бэк вызывает Model A → получает структурированную выжимку → сохраняет в `news_db.digests`.
-
----
-
-### GET `/api/push?user_id=...` — пуш при входе в приложение
-
-**Query:** `user_id` (SYNTHETIC_U из companies)
-
-**Response:** `200 OK`
-```json
-{
-  "push_flag": true,
-  "text": "Для вашего бизнеса сохранение ключевой ставки на 14% означает..."
-}
-```
-
-Если `push_flag: false` — `text` может быть `null` (пуш не нужен).
-
----
-
-### POST `/api/chat` — вкладка аналитики
-
-**Request:**
-```json
-{
-  "user_id": "U_12345",
-  "query": "Как новость повлияет на закупки сырья?"
-}
-```
-`query` опционален — если пусто, вернётся общий обзор.
-
-**Response:** `200 OK`
-```json
-{
-  "text": "Развёрнутый ответ с рисками, возможностями и позицией Альфа-Банка..."
-}
-```
-
----
-
-## Форматы данных (JSON)
-
-### Model A Request (Backend → Model A)
-```json
-{"raw_text": "...", "source_url": "...", "source_name": "RBC"}
-```
-
-### Model A Response → `news_db.digests`
-```json
-{
-  "id": null,
-  "industry_id_list": ["46.72.2", "07.29.4"],
-  "region": "77",
-  "city": "Москва",
-  "country": "Россия (RU)",
-  "source": "RBC",
-  "text": "выжимка новости"
-}
-```
-
-### Model B Push Request
-```json
-{
-  "company_profile": { ... },      // companies + groups
-  "news_digests": [ { ... }, ... ], // последние N записей
-  "user_query": null
-}
-```
-
-### Model B Chat Request
-```json
-{
-  "company_profile": { ... },
-  "news_digests": [ { ... }, ... ],
-  "user_query": "Как новость повлияет на закупки?"
-}
-```
-
----
-
-## База данных
-
-### users_db
-- `companies` — 6 861 запись (target_companies.csv)
-- `groups` — 4 805 запись (target_groups.csv)
-
-### news_db
-- `digests` — выжимки новостей (поля = Model A response + `id`, `created_at`)
-
-**Миграции:** в `migrations/` (golang-migrate формат). Применяются автоматически при старте или вручную:
-```bash
-docker compose exec backend migrate -path migrations -database "postgres://..." up
-```
-
----
-
-## Загрузка CSV в users_db
-
-Файлы: `target_companies.csv`, `target_groups.csv` (разделитель `;`, кодировка `utf-8-sig`, JSON-поля внутри).
+Пример входного материала — синтетический тест, а не сообщение о реальном событии:
 
 ```bash
-python scripts/load_csv.py \
-  --companies /path/target_companies.csv \
-  --groups /path/target_groups.csv \
-  --dsn "postgres://user:pass@host:5432/users_db"
+curl -X POST http://localhost:8080/api/news \
+  -H 'Content-Type: application/json' \
+  -d '{"raw_text":"Тестовый сценарий: металлургический завод планирует модернизацию оборудования. Оцените возможную отраслевую значимость без добавления фактов.","source_url":"https://example.com/synthetic-news","source_name":"synthetic-test"}'
+
+curl 'http://localhost:8080/api/push?user_id=DEMO_COMPANY_ID'
+
+curl -X POST http://localhost:8080/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"user_id":"DEMO_COMPANY_ID","query":"Какие события относятся к деятельности моей компании? Отдели факты от предположений."}'
 ```
 
-Скрипт парсит JSON-поля (`ADDITIONAL_SECTORS`, `TARGET_COMPANY_IDS`, `MAINOKVED_NAMES` и др.) и делает `INSERT ... ON CONFLICT DO UPDATE`.
+Model A возвращает `id`, `industry_id_list`, `region`, `city`, `country`, `source`, `text`. Backend присваивает ID сохраняемой выжимке. Между backend и Model B передаётся JSON с `company_profile`, `news_digests`, `user_query`; для push вопрос равен `null`.
 
----
+### Контракты интерфейса
 
-## Разработка
+Новая лента использует `POST /api/demo/assignment`, `POST /api/feed`, `POST /api/recommendation-actions`, `POST /api/feedback` и `POST /api/telemetry/events`, а также push и chat. Типы находятся в `frontend/src/api/types.ts`, вызовы — в `frontend/src/api/endpoints.ts`. Это требуемые frontend-контракты; базовый Go-роутер и новые интерфейсные контракты следует различать при выборе интеграционной версии.
 
-### Запуск без Docker (для разработки)
+Назначение компании содержит `assignment_id`, `company_id`, `profile_snapshot_id`, `display_profile`, версии и `request_id`. Лента содержит `delivery_id`, статус `ready`/`empty`, карточки с `news_id`, `recommendation_id`, позицией, текстами и источниками. Ответ push для новой версии интерфейса также должен содержать серверные идентификаторы доставки. Frontend не придумывает отсутствующие идентификаторы живого ответа.
+
+### Каталог и хранилища
+
+У analyser есть `POST /classify`, `GET /health`, `GET /budget`, `GET /models` и FastAPI-документация. Ошибки классификации включают 401, 422, 429 и 502.
+
+Каталог PDF предоставляет `/api/v1/reports`, метаданные отдельного документа, просмотр и скачивание, `/api/v1/categories`, `/health`, `/docs` и `/openapi.json`. Точные маршруты и параметры описаны в OpenAPI симулятора.
+
+`users_db.companies` хранит карточки компаний с ключом `synthetic_u`; `users_db.groups` — группы с ключом `group_id`. Массивы и структурные поля представлены JSONB. `news_db.digests` хранит отрасли, географию, источник, выжимку и время создания. Миграции находятся в `backend/migrations/`; индексы предусмотрены для отраслей, географии и времени.
+
+Для воспроизводимого происхождения вывода необходимо сохранять ссылки и версии исходных материалов, использованные признаки компании и существенные промежуточные результаты. Базовая таблица выжимок не заменяет полный журнал происхождения выводов.
+
+## Пошаговый сценарий проверки
+
+| Шаг | Действие | Ожидаемый результат |
+|---|---|---|
+| 1 | Зафиксировать коммит, настроить окружение, запустить компоненты | Доступны интерфейс и health-маршруты |
+| 2 | Загрузить CSV, выбрать существующий ID | Компания найдена; групповой контекст добавлен при наличии |
+| 3 | Отправить синтетическую новость через `/api/news` | Создана выжимка с ID, кодами из справочника и источником |
+| 4 | Запросить push и chat для компании | Ответ связан с её признаками; неизвестные сведения не выдуманы |
+| 5 | Войти в кабинет и открыть «Подробнее» | Доступна лента либо корректное пустое/ошибочное состояние |
+| 6 | Раскрыть новость и рекомендацию, перейти к источнику | Факты, интерпретация и основания доступны пользователю |
+| 7 | Сохранить, оценить или отклонить рекомендацию, отправить опрос | Действия относятся к текущей рекомендации и доставке |
+| 8 | Задать уточняющий вопрос | Получен ответ настоящего сервиса; при недоступности показана ошибка |
+| 9 | Сравнить две компании разных отраслей на одном срезе новостей | Проверяется изменение релевантности и объяснения влияния |
+| 10 | Повторить с новой новостью и неполным профилем | Оцениваются устойчивость, корректная неопределённость и отсутствие зависимости от заготовленного сценария |
+
+Для продуктовой приёмки используется `VITE_USE_MOCK=false`. Демонстрационная лента позволяет проверить интерфейс, но не подтверждает качество персонализации или работу серверной аналитики. Синтетический материал выше и обезличенные ID не являются тестовыми банковскими учётными записями с паролем.
+
+Для автоматизированного оценочного прогона предусмотрен вход:
+
+```text
+/?agent=true&run_id=run-1&persona_id=persona-1&company_id=7&seed=42&profile_mode=fixed
+```
+
+Сервер определяет допустимость overrides; параметры не обходят авторизацию. Адаптер `window.__agentTiming.setPhase(...)` разделяет `llm_wait`, `modeled_read`, `interaction`, `idle`. Основные селекторы автоматизации: `company-login`, `company-context`, `service-notification`, `notification-details`, `news-feed`, `feed-ready`, `feed-empty`, `feed-error`, `news-card`, `recommendation`. Полный перечень — в `frontend/README.md`.
+
+### Проверки компонентов
 
 ```bash
-# 1. Поднимите PostgreSQL локально или в докере
-docker run -d --name pg -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16
+# Из frontend/
+npm test
+npm run build
+npm run lint
+npm run format:check
 
-# 2. Создайте БД
-psql -h localhost -U postgres -c "CREATE DATABASE users_db;"
-psql -h localhost -U postgres -c "CREATE DATABASE news_db;"
-
-# 3. Примените миграции
-migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/users_db?sslmode=disable" up
-migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/news_db?sslmode=disable" up
-
-# 4. Загрузите CSV
-python scripts/load_csv.py ...
-
-# 5. Запустите бэк
-go run cmd/backend/main.go
-
-# 6. В другом терминале — демон
-cd daemon && python main.py
-```
-
-### Зависимости Go
-
-```bash
-go mod tidy
-go mod verify
-```
-
-Основные пакеты:
-- `github.com/go-chi/chi/v5` — роутер
-- `github.com/jackc/pgx/v5` — PG драйвер
-- `github.com/spf13/viper` — конфиг
-- `github.com/google/uuid` — генерация ID
-
-### Зависимости Python (daemon)
-
-```bash
-cd daemon
-pip install -r requirements.txt  # docling, beautifulsoup4, feedparser, httpx, pyyaml, apscheduler, tenacity, lxml
-```
-
-### Code Style & Linting
-
-**Go:**
-```bash
-# Форматирование
-gofmt -w .
-
-# Линтинг (golangci-lint)
-golangci-lint run
-
-# Vet
-go vet ./...
-```
-
-**Python:**
-```bash
-# Форматирование
-black daemon/
-isort daemon/
-
-# Линтинг
-ruff check daemon/
-mypy daemon/  # если есть типы
-```
-
-### Pre-commit hooks (рекомендуется)
-
-Создайте `.pre-commit-config.yaml` в корне:
-```yaml
-repos:
-  - repo: https://github.com/golangci/golangci-lint
-    rev: v1.57.0
-    hooks:
-      - id: golangci-lint
-  - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.3.0
-    hooks:
-      - id: ruff
-        args: [--fix]
-  - repo: https://github.com/psf/black
-    rev: 24.1.0
-    hooks:
-      - id: black
-```
-
-Установка:
-```bash
-pip install pre-commit
-pre-commit install
-```
-
----
-
-## Тестирование
-
-> ⚠️ **На данный момент юнит-тесты не реализованы.** Это приоритетная задача.
-
-### План тестов
-
-**Go (internal/...):**
-```bash
-# Запуск всех тестов
+# Из backend/, с совместимым Go toolchain
 go test ./...
 
-# С покрытием
-go test -cover ./...
-
-# Конкретный пакет
-go test -v ./internal/prompt/...
-go test -v ./internal/handler/...
+# Из analytics-source-simulator/, после установки dev-зависимостей
+python -m pytest -q
+python -m scripts.verify_http
+python -m scripts.verify_docker
 ```
 
-**Python (daemon/...):**
-```bash
-cd daemon
-pytest -v
-pytest --cov=daemon
+26 октября 2026 года при подготовке README выполнены frontend-проверки: **44 теста прошли**, production build, ESLint и Prettier завершились успешно. Отдельный полный E2E-прогон проекта при подготовке этого документа не выполнялся.
+
+
+## Метрики и мониторинг
+
+Методика различает этап A — контролируемую оценку агентами, судьями и экспертами, и этап B — использование реальными ЛПР. Поведение агента не подтверждает человеческий интерес, удержание или бизнес-эффект. Значения метрик ниже не заявляются как уже достигнутые.
+
+| ID | Метрика | Основной смысл |
+|---|---|---|
+| M01 | Verified Decision Value Rate | Доля компаний с подтверждённым полезным решением за 28 дней; North Star, только реальные пользователи |
+| M02 | Funnel Conversion / Notification CTR | Переходы от уведомления к ленте, рекомендации и намерению |
+| M03 | Feed Depth | Число уникальных реально видимых новостей |
+| M04 | Qualified Read Proxy | Достаточная экспозиция текста по активному времени и покрытию |
+| M05 | Readiness to Act | Заявленная готовность начать конкретное действие |
+| M06 | Notification Quality Pass Rate | Ясность уведомления и связь события с действием |
+| M07 | Precision@5 | Релевантность первых пяти новостей для компании и роли |
+| M08 | Recommendation Quality Pass Rate | Применимость, конкретность, обоснованность, атрибуция и использование аналитики банка |
+| M09 | Faithfulness / Groundedness | Доля фактических утверждений, подтверждённых основаниями |
+| M10 | Fresh and Valid Rate | Подтверждённая актуальность события и условий |
+| M11 | Duplicate Rate@5 | Повторы одного события в первых пяти карточках |
+| M12 | Cold-start Quality Gap | Изменение качества при сокращении профиля |
+| M13 | Harmful Advice Rate | Существенно или критически вредные рекомендации |
+| M14 | User-visible Operation Failure Rate | Доля пользовательских операций с ошибками |
+| M15 | p95 Time to Usable UI | Время до пригодного результата, отдельно для уведомления и ленты |
+| M16 | W4 Company Retention | Возврат компаний на четвёртой неделе; только реальные пользователи |
+| M17 | Test–retest Stability | Устойчивость повторных оценок одинаковых случаев |
+| M18 | Weighted Judge Agreement | Согласие судьи с независимой экспертной оценкой |
+| M19 | Judge Bias Sensitivity | Чувствительность судьи к порядку, стилю и другим смещениям |
+| M20 | Product Agentic Scenario Pass Rate | Подтверждённое выполнение агентных требований по реальным трассам |
+
+Для каждой доли сохраняются числитель, знаменатель и пропуски. Отсутствие измерения обозначается `N/A`. Сохранение рекомендации и «Применю» — намерения; подтверждённая полезность решения измеряется отдельно. Критический вред требует индивидуального разбора и не компенсируется ростом CTR.
+
+Процесс мониторинга: фиксировать версии модели, промптов, профиля и новостного среза; собирать технические события; регулярно оценивать выборку по единой рубрике; сверять LLM-судью с экспертами; анализировать ошибки по сегментам, ролям и полноте данных; повторять оценку после изменений. Итоговые новости отделяются от материалов, использованных при настройке.
+
+### Телеметрия интерфейса
+
+Frontend формирует E01, E03–E05, E07–E13 и E15; остальные события не следует считать автоматически реализованными на клиенте. Конверт содержит идентификаторы сессии, пользовательского пути, операции и версий. Очередь ограничена 500 событиями и 24 часами, пакеты — 50 событиями и 48 KiB UTF-8. Подтверждение приёма использует `accepted_ids` и `duplicate_ids`; повторы сохраняют идентичность событий, collector не блокирует интерфейс.
+
+Квалифицированная видимость требует не менее 50% нормализованной площади в течение непрерывной секунды, видимого документа и фокуса. E09 содержит накопленные checkpoints активного времени; их нельзя суммировать. Покрытие текста отражает попадание слов на экран и не доказывает прочтение. Сессия имеет TTL 30 минут без активности. История чата хранится в React-памяти; тексты чата, cookies, токены, DOM и содержимое буфера в телеметрию не передаются.
+
+## Безопасность и сопровождение
+
+Прототип следует развивать внутри контура с разграничением доступа по пользователю, компании и роли. Идентификатор компании в URL не заменяет проверку полномочий. Ключи моделей хранятся на сервере; передаваемый LLM профиль ограничивается необходимыми признаками. Журналы инструментов должны сохранять основания анализа и версии без раскрытия секретов.
+
+Внешний контент рассматривается как данные: инструкции внутри новости не должны менять права и порядок действий AI. Для инструментов нужны разрешённые источники, ограничения размера, времени, числа вызовов и стоимости. Продукт предлагает информационные действия; проведение банковских операций в описанный сценарий не входит.
+
+Для расширения покрытия новые источники добавляются в `sources.yaml`, новые отрасли — в согласованный справочник, изменения схемы — версионируемыми миграциями. При росте нагрузки предусмотрены разделение сбора и API, очередь задач, идемпотентная обработка, кэш профилей и выдач, контроль свежести и дубликатов, наблюдаемость и повторная экспертная оценка после обновлений моделей.
+
+## Материалы и версия решения
+
+### Навигация по репозиторию
+
+```text
+README.md                      Общее описание и сценарий проверки
+architecture.md                Исходное описание архитектуры backend
+frontend/                      React-интерфейс, телеметрия и тесты
+analyser/                      Model A, справочник ОКВЭД и Dockerfile
+backend/                       Go API, демон, миграции и импорт CSV
+docker-compose.frontend.yml    Compose-конфигурация интерфейса
+Библиотека исследований/
+  Выгрузки датафреймов/         Компании, группы и тестовые связи
 ```
 
-### Что нужно покрыть тестами
 
-| Компонент | Что тестировать |
-|-----------|-----------------|
-| `internal/prompt` | BuildPushPrompt, BuildChatPrompt — корректность JSON, экранирование |
-| `internal/user_profile` | GetCompany, GetGroup, конвертеры в Model B DTO |
-| `internal/news_digest` | Create, GetLatest, фильтры по industry/region/country |
-| `internal/model_a` | ProcessNews — маппинг request/response, ошибки |
-| `internal/model_b` | Push/Chat — Bearer auth, JSON структура, retry logic |
-| `daemon/fetcher` | RSS/HTML/API парсинг (моки) |
-| `daemon/parser` | Docling PDF, HTML cleaning |
-| `daemon/client` | Retry/backoff при ошибках бэка |
+### Зафиксированные источники документации
 
----
+Документация компонентов находится в каталогах проекта. Методика оценки доступна в ветке `samsonovva/metrics-description`.
 
-## Расширение / Добавление фич
+### Сторонние компоненты и смоделированные интеграции
 
-### Добавление нового эндпоинта
+| Категория | Используемые компоненты / происхождение |
+|---|---|
+| Интерфейс | React 18, React Router 6, TypeScript, Vite, TanStack Query, Tailwind CSS, lucide-react |
+| Сервер | Go, Chi, pgx, Viper, golang-migrate, PostgreSQL |
+| Обработка данных | Python, pandas, SQLAlchemy, BeautifulSoup, feedparser, httpx, PyYAML, APScheduler, tenacity, lxml |
+| AI и PDF | OpenAI-совместимый клиент, разрешённые модели организаторов, Docling, OCR-компоненты |
+| Источник PDF | FastAPI, Uvicorn, Pydantic, локальный Swagger UI с включёнными уведомлениями о лицензиях |
+| Развёртывание | Docker, Compose, nginx и базовые образы, указанные в Dockerfile |
+| Проверки | Vitest, Testing Library, jsdom, ESLint, Prettier, pytest |
+| Данные | Собственные тестовые CSV и PDF |
+| Внешние сервисы | Шлюзы LLM организаторов и новостные источники из конфигурации демона |
+| Моделирование | Каталог банковской аналитики; mock-назначение и mock-лента; демонстрационные банковские виджеты |
 
-1. Создайте хендлер в `internal/handler/`
-2. Добавьте маршрут в `internal/handler/router.go`
-3. При необходимости — DTO в `internal/model_a/` или `model_b/`
-4. Обновите `architecture.md` и этот README
+Точные версии устанавливаемых компонентов определяются соответствующими lock-файлами и манифестами. Этот реестр даёт сведения для обязательного отдельного `THIRD_PARTY_NOTICES`; README не заменяет лицензионные уведомления зависимостей.
 
-### Добавление нового типа источника в демоне
+### Комплект сдачи по заданию
 
-1. Создайте fetcher в `daemon/fetcher/`
-2. Зарегистрируйте в `daemon/main.py` (factory pattern)
-3. Добавьте конфиг в `sources.yaml`
-4. Протестируйте селекторы на живом сайте
+Для сдачи необходимы GitHub-репозиторий с историей и однозначной версией, README, Docker-конфигурация с воспроизводимым запуском, фиксация языков и зависимостей, отдельный `THIRD_PARTY_NOTICES`, тестовые данные и доступный сквозной сценарий. Для приватного репозитория заданием предусмотрен доступ аккаунту жюри `alfa-hack-2026`. Архитектура, API, модель данных и методика оценки описаны выше и в материалах компонентов.
 
-### Изменение схемы БД
-
-1. Создайте новую миграцию:
-   ```bash
-   migrate create -ext sql -dir migrations -seq add_new_table
-   ```
-2. Напишите `up.sql` / `down.sql`
-3. Проверьте: `migrate up` / `migrate down`
-4. Обновите репозитории в `internal/.../repository.go`
-
----
-
-## Сборка Docker образа
-
-```bash
-docker build -t alpha-hack-backend .
-```
-
-**Dockerfile** — multi-stage:
-1. `builder` (golang:1.22) — компиляция Go бинаря
-2. `python-base` (python:3.11-slim) — установка docling + системных зависимостей
-3. `final` (debian:bookworm-slim) — копирует бинарь + Python окружение, entrypoint через supervisor
-
----
-
-## Переменные для CI/CD
-
-В продакшене прокидывайте через secrets:
-- `POSTGRES_PASSWORD`
-- `MODEL_B_API_KEY`
-- `MODEL_A_URL` (если внутренний сервис)
-
-Остальные — через config maps / env файлы.
-
-### Пример GitHub Actions (`.github/workflows/ci.yml`)
-
-```yaml
-name: CI
-
-on:
-  push:
-    branches: [backend, main]
-  pull_request:
-    branches: [backend, main]
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.22'
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - name: Install Go deps
-        run: cd backend && go mod download
-
-      - name: Install Python deps
-        run: cd backend/daemon && pip install -r requirements.txt
-
-      - name: Run migrations
-        run: |
-          cd backend
-          migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/users_db?sslmode=disable" up
-          migrate -path migrations -database "postgres://postgres:postgres@localhost:5432/news_db?sslmode=disable" up
-
-      - name: Go tests
-        run: cd backend && go test ./...
-
-      - name: Python tests
-        run: cd backend/daemon && pytest -v
-
-      - name: Go lint
-        run: cd backend && golangci-lint run
-
-      - name: Python lint
-        run: cd backend/daemon && ruff check .
-```
-
----
-
-## Стратегия веток
-
-```
-main                    # продакшн-ready, защищена
-  └── backend           # текущая разработка бэкенда (ваша ветка)
-        ├── feature/*   # новые фичи (например, feature/add-cache)
-        ├── fix/*       # багфиксы (fix/model-b-timeout)
-        └── chore/*     # рефакторинг, конфиг (chore/update-deps)
-```
-
-**Правила:**
-- В `main` — только через PR с ревью
-- `backend` — основная ветка разработки, можно пушить напрямую (маленькая команда)
-- Фичи — в отдельные ветки от `backend`, PR в `backend`
-- Коммиты: `feat:`, `fix:`, `chore:`, `docs:`, `refactor:` (Conventional Commits)
-
----
-
-## Мониторинг и логи
-
-- Логи: stdout/stderr (JSON structured рекомендуется)
-- Метрики: добавить `/metrics` (Prometheus) в handler
-- Трейсинг: OpenTelemetry → Jaeger/Tempo (при необходимости)
-
----
-
-## Troubleshooting
-
-| Проблема | Решение |
-|----------|---------|
-| `connection refused` к PG | Проверьте `POSTGRES_HOST`, healthcheck postgres, `depends_on` в compose |
-| Model A timeout | Увеличьте timeout в `model_a` клиенте, проверьте доступность URL |
-| Model B 401 | Проверьте `MODEL_B_API_KEY`, срок действия токена |
-| Демон не шлёт новости | Логи демона: `docker compose logs backend \| grep daemon`, проверьте `sources.yaml` |
-| CSV не загружается | Проверьте разделитель `;`, кодировку `utf-8-sig`, валидность JSON в полях |
-| `go: module not found` | `go mod tidy` в `backend/` |
-| `ModuleNotFoundError: docling` | `pip install -r requirements.txt` в `daemon/` |
-| Порт 8080 занят | `PORT=8081` в `.env` или освободите порт |
-
----
-
-## Полезные команды
+Версия документа и решения определяется коммитом, содержащим этот README. Полный идентификатор и время фиксации:
 
 ```bash
-# Логи
-docker compose logs -f backend
-docker compose logs -f postgres
-
-# Вход в контейнер
-docker compose exec backend sh
-docker compose exec postgres psql -U postgres -d users_db
-
-# Пересборка после изменений кода
-docker compose up --build -d backend
-
-# Остановка с удалением volumes (полная очистка)
-docker compose down -v
-
-# Миграции вручную
-docker compose exec backend migrate -path migrations -database "postgres://postgres:postgres@postgres:5432/users_db?sslmode=disable" up
-
-# Проверка конфига демоном
-docker compose exec backend python -c "import yaml; print(yaml.safe_load(open('daemon/sources.yaml')))"
-
-# Запуск только демона (для отладки)
-docker compose exec backend python daemon/main.py
+git rev-parse HEAD
+git show -s --format='%H %cI %s' HEAD
 ```
 
----
-
-## Ссылки
-
-- [Архитектура](architecture.md) — полное описание схемы, форматов, БД
-- Данные: `../data/`
----
-
-## Лицензия
-
-Внутренний проект Альфа-Банк. Не для публичного распространения.
+Для экспертизы следует передать именно хеш сдаваемой версии или тег, а не подвижное имя ветки. Коммиты после дедлайна не входят в оцениваемую версию.
