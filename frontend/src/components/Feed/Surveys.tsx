@@ -95,9 +95,11 @@ function Scale({
 export function ReadinessSurvey({
   deliveryId,
   recommendationId,
+  recommendationTitle,
 }: {
   deliveryId: string;
   recommendationId: string;
+  recommendationTitle?: string;
 }) {
   const [value, setValue] = useState<number | null>(null);
   const [barrier, setBarrier] = useState('');
@@ -120,6 +122,7 @@ export function ReadinessSurvey({
         <span>ВАШЕ МНЕНИЕ</span>
       </div>
       <h3>Насколько вы готовы начать следующий шаг?</h3>
+      <p>К рекомендации: {recommendationTitle || recommendationId}</p>
       <p>Оцените готовность от 1 до 5. Ответ необязателен.</p>
       <Scale name="readiness" value={value} onChange={setValue} testId="readiness-value" />
       <div className="scale-labels">
@@ -181,9 +184,11 @@ export function ReadinessSurvey({
 export function DecisionFollowup({
   deliveryId,
   recommendationId,
+  recommendationTitle,
 }: {
   deliveryId: string;
   recommendationId: string;
+  recommendationTitle?: string;
 }) {
   const state = useFeedback('decision_followup', deliveryId, recommendationId);
   const [taken, setTaken] = useState('');
@@ -225,6 +230,7 @@ export function DecisionFollowup({
         <span>ОТ РЕКОМЕНДАЦИИ К РЕШЕНИЮ</span>
       </div>
       <h3>Помогла ли рекомендация принять решение?</h3>
+      <p>К рекомендации: {recommendationTitle || recommendationId}</p>
       <p>Расскажите о принятом решении, когда сможете оценить результат.</p>
       <div className="decision-form-grid">
         <label className="form-label">

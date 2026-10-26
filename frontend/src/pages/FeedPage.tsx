@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
+import type { RecommendationTarget } from '../api/types';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -17,17 +18,30 @@ import { ChatArea } from '../components/Chat/ChatArea';
 function FeedWorkspace() {
   const { identity, dev, legacyUserId, setLegacyUserId } = useSession();
   const [tab, setTab] = useState('feed');
-  const [studied, setStudied] = useState<string | null>(null);
+  const [studied, setStudied] = useState<RecommendationTarget | null>(null);
   const [delivery, setDelivery] = useState<string | null>(null);
-  const [eligible, setEligible] = useState<string[]>([]);
-  const onStudy = useCallback((id: string) => setStudied((value) => value || id), []);
-  const onEligible = useCallback(
-    (id: string, value: boolean) =>
-      setEligible((previous) =>
-        value ? [...new Set([...previous, id])] : previous.filter((item) => item !== id),
-      ),
-    [],
-  );
+  const [eligible, setEligible] = useState<RecommendationTarget[]>([]);
+  const currentDelivery = useRef<string | null>(null);
+  const onDelivery = useCallback((id: string | null) => {
+    if (id !== currentDelivery.current) {
+      currentDelivery.current = id;
+      setStudied(null);
+      setEligible([]);
+      setDelivery(id);
+    }
+  }, []);
+  const onStudy = useCallback((target: RecommendationTarget) => {
+    if (target.delivery_id === currentDelivery.current) setStudied(target);
+  }, []);
+  const onEligible = useCallback((target: RecommendationTarget, value: boolean) => {
+    if (target.delivery_id !== currentDelivery.current) return;
+    setEligible((previous) => {
+      const rest = previous.filter((item) => item.recommendation_id !== target.recommendation_id);
+      return value ? [target, ...rest] : rest;
+    });
+  }, []);
+  const activeStudy = studied?.delivery_id === delivery ? studied : null;
+  const activeDecision = eligible.find((item) => item.delivery_id === delivery);
   return (
     <>
       <CompanyContext />
@@ -102,18 +116,24 @@ function FeedWorkspace() {
               <h2>Для вашей компании</h2>
               <span>Персональная подборка</span>
             </div>
-            <FeedList onStudy={onStudy} onEligible={onEligible} onDelivery={setDelivery} />
-            {delivery && identity.actor_kind === 'human' && eligible[0] && (
+            <FeedList onStudy={onStudy} onEligible={onEligible} onDelivery={onDelivery} />
+            {activeDecision && identity.actor_kind === 'human' && (
               <DecisionFollowup
-                key={eligible[0]}
-                deliveryId={delivery}
-                recommendationId={eligible[0]}
+                key={`${activeDecision.delivery_id}:${activeDecision.recommendation_id}`}
+                deliveryId={activeDecision.delivery_id}
+                recommendationId={activeDecision.recommendation_id}
+                recommendationTitle={activeDecision.title}
               />
             )}
           </div>
-          <aside className={`feed-aside ${delivery && studied ? 'has-survey' : ''}`}>
-            {delivery && studied ? (
-              <ReadinessSurvey key={studied} deliveryId={delivery} recommendationId={studied} />
+          <aside className={`feed-aside ${activeStudy ? 'has-survey' : ''}`}>
+            {activeStudy ? (
+              <ReadinessSurvey
+                key={`${activeStudy.delivery_id}:${activeStudy.recommendation_id}`}
+                deliveryId={activeStudy.delivery_id}
+                recommendationId={activeStudy.recommendation_id}
+                recommendationTitle={activeStudy.title}
+              />
             ) : (
               <section className="panel feed-guide">
                 <span className="guide-icon">

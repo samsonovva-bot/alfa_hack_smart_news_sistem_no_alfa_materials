@@ -35,6 +35,11 @@ export type News = {
   published_at_status: string;
   sources: { source_id: string; title: string; url: string }[];
 };
+export type RecommendationTarget = {
+  delivery_id: string;
+  recommendation_id: string;
+  title: string;
+};
 export type Feed = {
   request_id: string;
   operation_id: string;

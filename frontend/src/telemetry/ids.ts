@@ -1,6 +1,14 @@
 import type { Assignment } from '../api/types';
 
 export const uuid = () => crypto.randomUUID();
+export function parseAssignmentSeed(raw: string | null): number | null {
+  if (raw === null) return null;
+  const value = Number(raw);
+  if (!raw.trim() || !Number.isSafeInteger(value)) {
+    throw new Error('Параметр seed должен быть непустым безопасным целым числом');
+  }
+  return value;
+}
 const KEY = 'alpha.session.v1';
 export const SESSION_TTL = 30 * 60 * 1000;
 export type Identity = {
