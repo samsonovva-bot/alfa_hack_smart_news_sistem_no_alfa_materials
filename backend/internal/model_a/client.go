@@ -24,7 +24,7 @@ func NewClient(cfg config.ModelAConfig) *Client {
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second, // Model A may take time for processing
 		},
-		baseURL: cfg.URL
+		baseURL: cfg.URL,
 	}
 }
 

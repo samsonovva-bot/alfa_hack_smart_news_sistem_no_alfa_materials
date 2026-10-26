@@ -1,6 +1,8 @@
 package config
 
 import (
+	"strconv"
+
 	"github.com/spf13/viper"
 )
 
@@ -109,13 +111,13 @@ func (c *Config) NewsDSN() string {
 
 func (c *Config) pgDSN(dbName string) string {
 	return "postgres://" + c.PostgresUser + ":" + c.PostgresPassword + "@" +
-		c.PostgresHost + ":" + string(rune(c.PostgresPort)) + "/" + dbName + "?sslmode=disable"
+		c.PostgresHost + ":" + strconv.Itoa(c.PostgresPort) + "/" + dbName + "?sslmode=disable"
 }
 
 // ModelAConfig returns Model A client configuration
 func (c *Config) ModelAConfig() ModelAConfig {
 	return ModelAConfig{
-		URL:   c.ModelAURL
+		URL: c.ModelAURL,
 	}
 }
 
@@ -130,8 +132,7 @@ func (c *Config) ModelBConfig() ModelBConfig {
 
 // ModelAConfig holds Model A specific configuration
 type ModelAConfig struct {
-	URL   string
-	Model string
+	URL string
 }
 
 // ModelBConfig holds Model B specific configuration

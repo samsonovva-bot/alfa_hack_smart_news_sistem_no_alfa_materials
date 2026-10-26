@@ -1,4 +1,5 @@
 # Python dependencies for News Daemon
+--extra-index-url https://download.pytorch.org/whl/cpu
 docling>=2.0.0
 beautifulsoup4>=4.12.0
 feedparser>=6.0.10
