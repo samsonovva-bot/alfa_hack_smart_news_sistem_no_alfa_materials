@@ -1,0 +1,22 @@
+# Разрешён только код приложения и списки Python-зависимостей.
+# .venv, .git, .env, data, PDF, тесты, загрузки, отчёты и локальные пути исключены.
+**
+!Dockerfile
+!requirements.txt
+!requirements-lock.txt
+!app/
+!app/**
+
+# Исключения также действуют внутри разрешённой app/.
+**/__pycache__
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/.git
+**/.env
+**/.env.*
+**/.DS_Store
+**/*.py[cod]
+**/*.[pP][dD][fF]
+**/*.pem
+**/*.key

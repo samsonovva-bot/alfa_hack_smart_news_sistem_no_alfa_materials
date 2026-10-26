@@ -1,0 +1,10 @@
+.venv/
+.env
+.env.*
+!.env.example
+*.[pP][dD][fF]
+__pycache__/
+.pytest_cache/
+downloads/
+.DS_Store
+tmp/

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Локальный каталог PDF-исследований для разработки и тестирования парсера.">
+  <title>Аналитические исследования</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="/" aria-label="Источник исследований — главная"><span class="mark" aria-hidden="true">и.</span><span>источник<span class="wordmark-note"> / analytics</span></span></a>
+    <nav aria-label="Ссылки разработчика"><a href="/api/v1/reports" target="_blank" rel="noopener">JSON API <span aria-hidden="true">↗</span></a><a href="/docs" target="_blank" rel="noopener">Документация <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span> ЛОКАЛЬНАЯ БИБЛИОТЕКА <span class="version">V.01</span></div>
+      <h1 id="page-title">Аналитические<br>исследования<span class="red-dot">.</span></h1>
+      <div class="intro-bottom"><p>Исследования в одном месте.<br>Читайте в браузере или скачивайте исходные PDF.</p><div class="collection-note"><span class="mini-icon" aria-hidden="true">↳</span><span>Оригинальные файлы<br><strong>Прямой доступ без регистрации</strong></span></div></div>
+    </section>
+    <section class="catalog" aria-label="Каталог исследований">
+      <div class="catalog-heading"><h2>Все исследования <span id="total-badge" class="badge">—</span></h2><span class="format-note">ФОРМАТ / PDF</span></div>
+      <form id="filters" class="filters" role="search">
+        <div class="search-field"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><label class="sr-only" for="search">Поиск по названию или имени файла</label><input id="search" name="q" type="search" placeholder="Поиск по названию или имени файла" autocomplete="off" maxlength="500"><kbd aria-hidden="true">↵</kbd></div>
+        <div id="category-field" class="category-field" hidden><label class="sr-only" for="category">Категория</label><select id="category" name="category"><option value="">Все категории</option></select></div>
+        <button type="submit" class="search-button">Найти <span aria-hidden="true">→</span></button>
+      </form>
+      <div class="results-meta"><span id="results-info" role="status" aria-live="polite">Загружаем каталог…</span><span>По названию <span aria-hidden="true">↓</span></span></div>
+      <div id="state" class="state" role="status"><span class="spinner" aria-hidden="true"></span><h3>Загружаем исследования</h3><p>Получаем список документов из API.</p></div>
+      <div id="reports" aria-busy="true"></div>
+      <div id="pagination" class="pagination" hidden><span id="page-info"></span><div><button id="previous" type="button" aria-label="Предыдущая страница">← Назад</button><button id="next" type="button" aria-label="Следующая страница">Далее →</button></div></div>
+      <noscript><p class="noscript">Для отображения интерфейса включите JavaScript. Каталог без JavaScript доступен через <a href="/api/v1/reports">HTTP API</a>.</p></noscript>
+    </section>
+    <aside class="developer-note"><span class="code-icon" aria-hidden="true">{ }</span><div><strong>Подключаете парсер?</strong><p>Каталог, метаданные и исходные PDF доступны через HTTP API.</p></div><a href="/docs" target="_blank" rel="noopener">Открыть документацию <span aria-hidden="true">↗</span></a></aside>
+  </main>
+  <footer><span>Демонстрационный источник для хакатона</span><span>Локальный симулятор · Альфа-Банк</span></footer>
+  <template id="report-template"><article class="report"><div class="pdf-icon" aria-hidden="true"><svg viewBox="0 0 32 40" fill="none"><path d="M7 1h12l12 12v25H1V1h6Z"/><path d="M19 1v12h12"/></svg><span>PDF</span></div><div class="report-body"><div class="report-tags"></div><h3></h3><p class="filename"></p><p class="description" hidden></p><div class="report-meta"></div></div><div class="report-actions"><a class="view-link" target="_blank" rel="noopener">Открыть <span aria-hidden="true">↗</span></a><a class="download-link">Скачать <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v4h14v-4"/></svg></a></div></article></template>
+</body>
+</html>
