@@ -16,7 +16,6 @@ import (
 type Client struct {
 	httpClient *http.Client
 	baseURL    string
-	model      string
 }
 
 // NewClient creates a new Model A client
@@ -25,8 +24,7 @@ func NewClient(cfg config.ModelAConfig) *Client {
 		httpClient: &http.Client{
 			Timeout: 60 * time.Second, // Model A may take time for processing
 		},
-		baseURL: cfg.URL,
-		model:   cfg.Model,
+		baseURL: cfg.URL
 	}
 }
 
