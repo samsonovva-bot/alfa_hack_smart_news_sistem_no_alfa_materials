@@ -1,6 +1,8 @@
 package config
 
 import (
+	"strconv"
+
 	"github.com/spf13/viper"
 )
 
@@ -19,7 +21,6 @@ type Config struct {
 
 	// Model A (external service)
 	ModelAURL   string `mapstructure:"MODEL_A_URL"`
-	ModelAModel string `mapstructure:"MODEL_A_MODEL"`
 
 	// Model B (external API)
 	ModelBBaseURL string `mapstructure:"MODEL_B_BASE_URL"`
@@ -40,7 +41,6 @@ func Load() (*Config, error) {
 	v.SetDefault("POSTGRES_PORT", 5432)
 	v.SetDefault("USERS_DB", "users_db")
 	v.SetDefault("NEWS_DB", "news_db")
-	v.SetDefault("MODEL_A_MODEL", "gemma-4-26b-a4b-it")
 	v.SetDefault("MODEL_B_BASE_URL", "https://changellenge.up.railway.app/v1")
 	v.SetDefault("DAEMON_POLL_INTERVAL", 300)
 	v.SetDefault("DAEMON_SOURCES_CONFIG", "./daemon/sources.yaml")
@@ -111,14 +111,13 @@ func (c *Config) NewsDSN() string {
 
 func (c *Config) pgDSN(dbName string) string {
 	return "postgres://" + c.PostgresUser + ":" + c.PostgresPassword + "@" +
-		c.PostgresHost + ":" + string(rune(c.PostgresPort)) + "/" + dbName + "?sslmode=disable"
+		c.PostgresHost + ":" + strconv.Itoa(c.PostgresPort) + "/" + dbName + "?sslmode=disable"
 }
 
 // ModelAConfig returns Model A client configuration
 func (c *Config) ModelAConfig() ModelAConfig {
 	return ModelAConfig{
-		URL:   c.ModelAURL,
-		Model: c.ModelAModel,
+		URL: c.ModelAURL,
 	}
 }
 
@@ -133,8 +132,7 @@ func (c *Config) ModelBConfig() ModelBConfig {
 
 // ModelAConfig holds Model A specific configuration
 type ModelAConfig struct {
-	URL   string
-	Model string
+	URL string
 }
 
 // ModelBConfig holds Model B specific configuration

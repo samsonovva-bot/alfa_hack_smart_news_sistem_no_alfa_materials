@@ -19,6 +19,27 @@ services:
       retries: 10
       start_period: 10s
 
+  analyser:
+    build:
+      context: ../analyser
+      dockerfile: Dockerfile
+    container_name: alpha-hack-analyser
+    environment:
+      - LLM_API_KEY=${MODEL_B_API_KEY}
+      - LLM_MODEL=google/gemma-4-26b-a4b-it
+      - LLM_BASE_URL=https://changellenge.up.railway.app/v1,https://api.alfahack-gateway26.ru/v1
+      - LLM_JSON_MODE=1
+      - LLM_TIMEOUT=120
+      - LLM_MAX_TOKENS=4000
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   backend:
     build:
       context: .
@@ -32,8 +53,7 @@ services:
       - POSTGRES_PASSWORD=postgres
       - USERS_DB=users_db
       - NEWS_DB=news_db
-      - MODEL_A_URL=http://host.docker.internal:8081/v1/process
-      - MODEL_A_MODEL=gemma-4-26b-a4b-it
+      - MODEL_A_URL=http://analyser:8000/classify
       - MODEL_B_BASE_URL=https://changellenge.up.railway.app/v1
       - MODEL_B_API_KEY=${MODEL_B_API_KEY}
       - MODEL_B_MODEL=${MODEL_B_MODEL}
@@ -43,6 +63,8 @@ services:
       - "8080:8080"
     depends_on:
       postgres:
+        condition: service_healthy
+      analyser:
         condition: service_healthy
     env_file:
       - .env
