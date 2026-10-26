@@ -1,11 +1,10 @@
 #!/bin/bash
 set -e
 
-echo "Starting backend..."
-/usr/local/bin/backend &
-BACKEND_PID=$!
-
-echo "Starting daemon..."
+echo "Starting daemon in background..."
 cd /app/daemon
-exec python main.py
-EOF
+python main.py &
+DAEMON_PID=$!
+
+echo "Starting backend..."
+exec /usr/local/bin/backend
