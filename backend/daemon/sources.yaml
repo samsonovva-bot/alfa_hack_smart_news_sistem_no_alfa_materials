@@ -1,4 +1,13 @@
 sources:
+  # Внутренняя аналитика Альфа-Банк (PDF отчёты через API)
+  - name: "Alpha_Analytics"
+    type: "api"
+    url: "http://analytics-source:8000/api/v1/reports"
+    schedule: "0 * * * *"
+    headers:
+      "Accept": "application/json"
+    pdf: false
+
   # Федеральные российские СМИ
   - name: "RBK"
     type: "rss"

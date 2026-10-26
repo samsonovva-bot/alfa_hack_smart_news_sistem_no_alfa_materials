@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -8,9 +8,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Устанавливаются только зависимости приложения; lock фиксирует их версии.
-COPY requirements.txt requirements-lock.txt ./
+COPY requirements-lock.txt ./
 RUN python -m pip install --no-cache-dir --disable-pip-version-check \
-        --constraint requirements-lock.txt --requirement requirements.txt \
+        --timeout 300 --retries 5 \
+        --index-url https://pypi.tuna.tsinghua.edu.cn/simple \
+        --requirement requirements-lock.txt \
     && groupadd --gid 10001 app \
     && useradd --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app \
     && mkdir -p /data/pdfs /data/metadata \

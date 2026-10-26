@@ -38,7 +38,6 @@ COPY daemon/ /app/daemon/
 COPY migrations/ /app/migrations/
 COPY scripts/ /app/scripts/
 COPY daemon/sources.yaml /app/daemon/sources.yaml
-COPY .env /app/.env
 
 # Python path
 ENV PYTHONPATH=/usr/local/lib/python3.11/site-packages:/app/daemon
