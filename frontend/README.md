@@ -135,3 +135,13 @@ sh tests/docker-smoke.sh
 ```
 
 Скрипт проверяет nginx, три SPA-маршрута, `/health` и неизменный `/api/push?user_id=7`; созданные контейнеры и сеть удаляются через trap.
+
+## Предварительный оценочный запуск
+
+Для сборки без mock используйте `npm run build -- --mode evaluation` (настройки в `.env.evaluation`) или существующие Docker build-args:
+
+```sh
+docker build --build-arg VITE_USE_MOCK=false --build-arg VITE_ENVIRONMENT=integration -t alpha-hack-frontend:evaluation ./frontend
+```
+
+Команда Docker выполняется из корня репозитория. При запуске через основной compose задайте `VITE_USE_MOCK=false` для его build-arg и пересоберите frontend; runtime env не изменяет готовый образ. Новый стек не требуется. Seed должен быть безопасным целым числом; пустое/некорректное значение блокирует вход. Каждый опрос подписан названием рекомендации и привязан к паре delivery/recommendation. Эти изменения предназначены для диагностического прогона, а не полной приёмки метрик events-v1/v2.

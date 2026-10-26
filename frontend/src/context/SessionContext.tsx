@@ -16,6 +16,7 @@ import {
   uuid,
   readStorage,
   writeStorage,
+  parseAssignmentSeed,
   type Identity,
 } from '../telemetry/ids';
 import { finishOp, startOp, track } from '../telemetry/tracker';
@@ -44,6 +45,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async () => {
     if (busy.current) return;
     touchSession();
+    let seed: number | null;
+    try {
+      seed = parseAssignmentSeed(getIdentity().seed);
+    } catch (cause) {
+      setError((cause as Error).message);
+      return;
+    }
     const next = { ...getIdentity(), journey_id: uuid(), assignment: null };
     setIdentity(next);
     updateIdentity(next);
@@ -55,7 +63,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       operation_id: opId,
       assignment_mode: next.requested_company_id ? 'fixed' : 'random',
       requested_company_id: next.requested_company_id,
-      assignment_seed: next.seed,
+      assignment_seed: seed,
     });
     startOp('account_entry', opId);
     const controller = new AbortController();

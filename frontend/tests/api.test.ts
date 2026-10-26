@@ -116,7 +116,7 @@ describe('API contracts', () => {
       run_id: 'run-test',
       persona_id: 'persona-test',
       requested_company_id: '17',
-      seed: '9',
+      seed: 9,
       profile_mode: 'fixed',
     });
     expect(options.headers['X-Run-ID']).toBe('run-test');
@@ -136,5 +136,20 @@ describe('API contracts', () => {
     reloaded.touchSession();
     expect(reloaded.getIdentity().session_id).not.toBe(before.session_id);
     expect(reloaded.getIdentity().assignment).toBeNull();
+  });
+});
+
+describe('seed DTO', () => {
+  it.each([
+    ['42', 42],
+    [null, null],
+  ] as const)('sends seed %s as a number or null', async (seed, expected) => {
+    const fetcher = vi.fn().mockResolvedValue(response(company));
+    vi.stubGlobal('fetch', fetcher);
+    const { getIdentity, setIdentity } = await import('../src/telemetry/ids');
+    setIdentity({ ...getIdentity(), actor_kind: 'agent', seed });
+    const { assignment } = await import('../src/api/endpoints');
+    await assignment('seed-op');
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).seed).toBe(expected);
   });
 });

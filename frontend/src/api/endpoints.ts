@@ -1,5 +1,5 @@
 import { ApiError, request } from './client';
-import { getIdentity } from '../telemetry/ids';
+import { getIdentity, parseAssignmentSeed } from '../telemetry/ids';
 import type { ActionBody, Assignment, Feed, FeedbackBody, Push } from './types';
 
 export const assignment = (operationId: string, signal?: AbortSignal) => {
@@ -16,7 +16,7 @@ export const assignment = (operationId: string, signal?: AbortSignal) => {
             run_id: i.run_id,
             persona_id: i.persona_id,
             requested_company_id: i.requested_company_id,
-            seed: i.seed,
+            seed: parseAssignmentSeed(i.seed),
             profile_mode: i.profile_mode,
           }
         : {}),

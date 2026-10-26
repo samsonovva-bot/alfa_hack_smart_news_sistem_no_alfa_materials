@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { Inbox, RefreshCw } from 'lucide-react';
 import { useFeed } from '../../api/hooks';
-import type { Feed } from '../../api/types';
+import type { Feed, RecommendationTarget } from '../../api/types';
 import { track } from '../../telemetry/tracker';
 import { uuid } from '../../telemetry/ids';
 import { NewsCard } from './NewsCard';
@@ -17,8 +17,8 @@ function CommittedFeed({
 }: {
   data: Feed;
   operationId?: string;
-  onStudy: (id: string) => void;
-  onEligible: (id: string, eligible: boolean) => void;
+  onStudy: (target: RecommendationTarget) => void;
+  onEligible: (target: RecommendationTarget, eligible: boolean) => void;
 }) {
   const rendered = useRef<string | null>(null);
   useEffect(() => {
@@ -52,11 +52,18 @@ function CommittedFeed({
     <div className="feed-cards" data-testid="feed-ready">
       {data.items.map((item) => (
         <NewsCard
-          key={item.news_id}
+          key={`${data.delivery_id}:${item.news_id}`}
           item={item}
           deliveryId={data.delivery_id}
-          onStudy={onStudy}
-          onEligible={onEligible}
+          onStudy={(id) =>
+            onStudy({ delivery_id: data.delivery_id, recommendation_id: id, title: item.title })
+          }
+          onEligible={(id, value) =>
+            onEligible(
+              { delivery_id: data.delivery_id, recommendation_id: id, title: item.title },
+              value,
+            )
+          }
         />
       ))}
     </div>
@@ -67,18 +74,18 @@ export function FeedList({
   onEligible,
   onDelivery,
 }: {
-  onStudy: (id: string) => void;
-  onEligible: (id: string, value: boolean) => void;
-  onDelivery: (id: string) => void;
+  onStudy: (target: RecommendationTarget) => void;
+  onEligible: (target: RecommendationTarget, value: boolean) => void;
+  onDelivery: (id: string | null) => void;
 }) {
   const query = useFeed();
   const toast = useToast();
   useEffect(() => {
     if (query.isError) toast();
   }, [query.isError, toast]);
-  useEffect(() => {
-    if (query.data && !query.isFetching) onDelivery(query.data.delivery_id);
-  }, [query.data, query.isFetching, onDelivery]);
+  useLayoutEffect(() => {
+    onDelivery(query.data && !query.isFetching && !query.isError ? query.data.delivery_id : null);
+  }, [query.data, query.isFetching, query.isError, onDelivery]);
   const loading = query.isPending || query.isFetching;
   return (
     <section data-testid="news-feed" data-delivery-id={query.data?.delivery_id} aria-busy={loading}>

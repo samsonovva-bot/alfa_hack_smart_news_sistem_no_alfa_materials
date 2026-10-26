@@ -29,6 +29,7 @@ import { FeedList } from '../src/components/Feed/FeedList';
 import { NotificationCard } from '../src/components/Notification/NotificationCard';
 import { ReadinessSurvey, DecisionFollowup } from '../src/components/Feed/Surveys';
 import { company, news, notification, readyFeed } from './fixtures';
+import { FeedPage } from '../src/pages/FeedPage';
 
 function Wrapper({ children }: { children: ReactNode }) {
   return (
@@ -52,7 +53,7 @@ function actions() {
 }
 beforeEach(() => {
   vi.clearAllMocks();
-  setIdentity({ ...getIdentity(), assignment: null, actor_kind: 'human' });
+  setIdentity({ ...getIdentity(), assignment: null, actor_kind: 'human', seed: null });
   vi.mocked(track).mockImplementation(() => 'event-id');
   vi.mocked(action).mockResolvedValue({ request_id: 'request-action' });
   vi.mocked(feedback).mockResolvedValue({ request_id: 'request-feedback' });
@@ -312,6 +313,99 @@ describe('explicit feedback', () => {
             usefulness: 5,
             decision_type: 'plan',
           }),
+        }),
+        expect.any(String),
+      ),
+    );
+  });
+});
+
+describe('validated seed and selected survey target', () => {
+  it.each([
+    ['42', 42],
+    [null, null],
+  ] as const)('uses parsed seed %s in E01', async (seed, expected) => {
+    setIdentity({ ...getIdentity(), actor_kind: 'agent', seed });
+    vi.mocked(assignment).mockResolvedValue(company);
+    render(<CompanyLogin />, { wrapper: Wrapper });
+    fireEvent.click(screen.getByTestId('company-login'));
+    await waitFor(() => expect(assignment).toHaveBeenCalled());
+    expect(track).toHaveBeenCalledWith(
+      'account_entry_requested',
+      expect.objectContaining({ assignment_seed: expected }),
+    );
+  });
+  it.each(['', ' ', 'x', '1.5', 'Infinity', '9007199254740992'])(
+    'blocks invalid seed %j before assignment or E01',
+    async (seed) => {
+      setIdentity({ ...getIdentity(), actor_kind: 'agent', seed });
+      render(<CompanyLogin />, { wrapper: Wrapper });
+      fireEvent.click(screen.getByTestId('company-login'));
+      expect(await screen.findByText(/Параметр seed должен/)).toBeInTheDocument();
+      expect(assignment).not.toHaveBeenCalled();
+      expect(track).not.toHaveBeenCalled();
+    },
+  );
+  it('selects A then B, submits for B and resets both survey targets on a new delivery', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    setIdentity({ ...getIdentity(), assignment: company });
+    const second = {
+      ...news,
+      news_id: 'news-B',
+      recommendation_id: 'rec-B',
+      title: 'Рекомендация B',
+      position: 8,
+    };
+    const data = { ...readyFeed, items: [news, second] };
+    const query = {
+      isPending: false,
+      isFetching: false,
+      isError: false,
+      refetch: vi.fn(),
+      operationId: 'op',
+      data,
+    };
+    vi.mocked(useFeed).mockReturnValue(query as unknown as ReturnType<typeof useFeed>);
+    const view = render(<FeedPage />, { wrapper: Wrapper });
+    const cards = screen.getAllByTestId('news-card');
+    fireEvent.click(within(cards[0]).getByTestId('recommendation-expand'));
+    expect(screen.getByTestId('readiness-survey')).toHaveTextContent(news.title);
+    fireEvent.click(within(cards[1]).getByTestId('recommendation-expand'));
+    expect(screen.getByTestId('readiness-survey')).toHaveTextContent(second.title);
+    fireEvent.click(screen.getByRole('radio', { name: '5 из 5' }));
+    fireEvent.click(screen.getByTestId('feedback-submit'));
+    await waitFor(() =>
+      expect(feedback).toHaveBeenCalledWith(
+        expect.objectContaining({
+          delivery_id: data.delivery_id,
+          recommendation_id: second.recommendation_id,
+        }),
+        expect.any(String),
+      ),
+    );
+    fireEvent.click(within(cards[0]).getByTestId('recommendation-save'));
+    await screen.findByTestId('decision-followup');
+    vi.mocked(useFeed).mockReturnValue({
+      ...query,
+      data: { ...data, delivery_id: 'delivery-new' },
+    } as unknown as ReturnType<typeof useFeed>);
+    view.rerender(<FeedPage />);
+    expect(screen.queryByTestId('readiness-survey')).toBeNull();
+    expect(screen.queryByTestId('decision-followup')).toBeNull();
+    fireEvent.click(
+      within(screen.getAllByTestId('news-card')[1]).getByTestId('recommendation-expand'),
+    );
+    expect(screen.getByTestId('feedback-submit')).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', { name: '4 из 5' }));
+    fireEvent.click(screen.getByTestId('feedback-submit'));
+    await waitFor(() =>
+      expect(feedback).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          delivery_id: 'delivery-new',
+          recommendation_id: second.recommendation_id,
         }),
         expect.any(String),
       ),
