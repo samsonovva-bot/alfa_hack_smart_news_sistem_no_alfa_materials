@@ -1,5 +1,7 @@
 # Альфа-Бизнес: персонализированная новостная аналитика
 
+> Материалы Альфа-Банка удалены из публичной версии и её истории Git. Исходные и производные CSV, аналитические PDF и примеры с отдельными записями исключены. Код, текстовые выводы и сводные результаты доступны в [ноутбуке анализа](<Библиотека исследований/analiz_csv.ipynb>).
+
 Интеллектуальный сервис для принятия бизнес-решений: объединяет внешние новости, аналитические материалы Альфа-Банка и контекст компании, чтобы объяснять влияние событий на конкретный бизнес, выделять риски, возможности и возможные следующие действия.
 
 Проект разработан для кейса «Новостная аналитика для принятия бизнес-решений» хакатона Альфа-Банка. Основная аудитория — собственники, генеральные и финансовые директора, казначейство и другие ЛПР крупного бизнеса. В задании крупный бизнес определяется выручкой свыше 15 млрд рублей. Исследовательская выборка дополнительно включает средний бизнес; результаты этих сегментов следует оценивать раздельно.
@@ -61,10 +63,10 @@ flowchart TD
 | Frontend | Кабинет, уведомление, лента, чат, действия и опросы | `frontend/src/`, `frontend/README.md` |
 | Backend | Приём новостей, бизнес-профили, подготовка контекста, push и chat | `backend/cmd/backend/main.go`, `backend/internal/` |
 | News Daemon | Опрос источников по расписанию, извлечение текста, отправка в backend | `backend/daemon/` |
-| Model A / Analyser | Классификация по ОКВЭД и географии, источник, краткая выжимка | `analyser/main.py`, `analyser/industries.csv` |
+| Model A / Analyser | Классификация по ОКВЭД и географии, источник, краткая выжимка | `analyser/main.py`, `analyser/README.md` |
 | Model B | Персонализированная интерпретация с контекстом компании и группы | `backend/internal/model_b/`, `backend/internal/prompt/` |
 | PostgreSQL | Профили и новостные выжимки в двух БД | `backend/migrations/` |
-| Источник аналитики | Каталог, просмотр и скачивание предоставленных PDF | `analytics-source-simulator/` в ветке `backend` |
+| Источник аналитики | Каталог, просмотр и скачивание подключённых PDF | `analytics-source-simulator/` в ветке `backend` |
 | Исследования | Очистка данных, анализ связей и подготовка бизнес-профилей | `Библиотека исследований/analiz_csv.ipynb` |
 | Методика оценки | Продуктовые, технические и AI-метрики | `docs/metrics.md` в ветке `samsonovva/metrics-description` |
 
@@ -125,8 +127,7 @@ CSV читаются с разделителем `;`, в кодировке `utf
 ### 1. Основная ветка и интерфейс
 
 ```bash
-git clone https://github.com/samsonovva-bot/alfa_hack_smart_news_sistem.git
-cd alfa_hack_smart_news_sistem
+# Из корня клонированного репозитория
 git switch main
 cd frontend
 npm ci
@@ -139,6 +140,8 @@ npm run dev
 `VITE_USE_MOCK=auto` позволяет посмотреть демонстрационную ленту при отсутствии соответствующих серверных маршрутов. Активация отмечается бейджем `MOCK`. Чат требует настоящего backend и не генерирует демонстрационные AI-ответы. Для приёмки с реальными данными используйте `VITE_USE_MOCK=false`; сборка для оценки: `npm run build -- --mode evaluation`.
 
 ### 2. Backend, PostgreSQL и analyser в основной ветке
+
+Перед сборкой положите собственный справочник `industries.csv` в `analyser/`. Формат указан в [документации analyser](analyser/README.md).
 
 Из корня репозитория:
 
@@ -158,11 +161,10 @@ curl http://localhost:8000/health
 В ветке `backend` дополнительно находится корневой `docker-compose.yml`, включающий PostgreSQL, analyser, backend и `analytics-source`. Для работы с этой конфигурацией используйте отдельную копию, сохранив основной checkout интерфейса:
 
 ```bash
-git clone --branch backend --single-branch \
-  https://github.com/samsonovva-bot/alfa_hack_smart_news_sistem.git \
-  ../alfa-news-services
+git worktree add ../alfa-news-services backend
 cd ../alfa-news-services
 cp .env.example .env
+# Добавьте собственный справочник analyser/industries.csv в эту рабочую копию.
 # Заполните MODEL_B_API_KEY, MODEL_B_MODEL и абсолютный PDF_HOST_DIR.
 docker compose --env-file .env up --build -d
 docker compose ps
@@ -401,11 +403,11 @@ Frontend формирует E01, E03–E05, E07–E13 и E15; остальные
 README.md                      Общее описание и сценарий проверки
 architecture.md                Исходное описание архитектуры backend
 frontend/                      React-интерфейс, телеметрия и тесты
-analyser/                      Model A, справочник ОКВЭД и Dockerfile
+analyser/                      Model A, формат справочника ОКВЭД и Dockerfile
 backend/                       Go API, демон, миграции и импорт CSV
 docker-compose.frontend.yml    Compose-конфигурация интерфейса
 Библиотека исследований/
-  Выгрузки датафреймов/         Компании, группы и тестовые связи
+  analiz_csv.ipynb             Код анализа и выводы
 ```
 
 
